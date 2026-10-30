@@ -173,7 +173,7 @@ CREATE INDEX IF NOT EXISTS cash_portfolio ON cash (portfolio);
 
 -- ---------- access: who may see and change which portfolio (server.py's login) ----------
 -- Not a portfolio's own and not the registry: people, managed by scripts/manage-users.py and the
--- login page's "Create user". pw_hash is scrypt (see db.hash_password).
+-- login page's "Create user", with an invite. pw_hash is scrypt (see db.hash_password).
 CREATE TABLE IF NOT EXISTS user (
   name    TEXT PRIMARY KEY,
   pw_hash TEXT NOT NULL,
@@ -194,6 +194,16 @@ CREATE TABLE IF NOT EXISTS session (
   token_hash TEXT PRIMARY KEY,
   user       TEXT NOT NULL REFERENCES user (name) ON DELETE CASCADE,
   expires    TEXT NOT NULL
+);
+
+-- what "Create user" on the login page asks for: one use, from manage-users.py invite, handed over
+-- offline; only its sha256 is kept. used_by is plain text, so the record outlives the user.
+CREATE TABLE IF NOT EXISTS invite (
+  token_hash TEXT PRIMARY KEY,
+  created    TEXT NOT NULL,
+  expires    TEXT NOT NULL,
+  used_at    TEXT,
+  used_by    TEXT
 );
 
 -- a user's API tokens, for scripts and AI (server.py's Authorization: Bearer): made on a portfolio's

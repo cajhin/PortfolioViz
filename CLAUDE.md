@@ -169,7 +169,10 @@ the Transactions tab shows any version and what changed since another).
 login.html's: an HttpOnly session cookie, its token's hash in the `session` table. A user sees and
 changes only the portfolios granted to them (`user_portfolio`, `can_write`); any other is a 404 on
 every route, the same as one that does not exist, and api/config's `defaultPortfolio` is rewritten
-to one they have. Anyone who reaches the page can create a user; it sees nothing until it
+to one they have. The only files served are server.py's `PAGE_FILES`, matched exactly — a new file
+in `web/` must be added there. Creating a user on the page takes an **invite**: one use, 7 days by
+default, made by `scripts/manage-users.py invite` and handed over offline (`invite`, only its hash
+kept); a new password needs 10 characters. A new user sees nothing until it
 creates a portfolio (granted to its creator) or is granted one — `scripts/manage-users.py grant`,
 which is also how every portfolio made by a script gets an owner. Update fetches one granted
 portfolio's instruments, never the whole registry; registering an instrument takes write access to
@@ -182,7 +185,7 @@ a user named in the global `admins` setting (a list; never sent to
 the page) — gets a red "Restart Server" button under Update whenever server.py or a module it
 imports changed on disk since it started; the server then replaces itself in place. The Config tab
 lists the user's other portfolios and deletes one they may change — `manage-portfolios.py purge`,
-with no backup. These tables (`user`, `user_portfolio`, `session`, `api_token`) are a
+with no backup. These tables (`user`, `user_portfolio`, `session`, `invite`, `api_token`) are a
 fourth lifecycle — people, neither a portfolio's own nor the registry — and an older database gets
 them like any other schema change (below). It is for convenience and keeping people apart, not
 hardened: the registry, prices and every script stay shared and unchecked. An agent's boundary is

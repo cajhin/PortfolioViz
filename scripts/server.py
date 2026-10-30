@@ -25,9 +25,9 @@ WEB = os.path.join(ROOT, "web")                  # the static half: the page and
 
 # The non-static routes this server answers.
 #
-# POST /login {user, password}, POST /register {user, password}, POST /logout — login.html's.
-# Register is open to anyone who reaches the page: the new user sees nothing until they create a
-# portfolio (or are granted one with scripts/manage-users.py). Both answer with the session cookie.
+# POST /login {user, password}, POST /register {user, password, invite}, POST /logout — login.html's.
+# Register takes a one-time invite from the admin (scripts/manage-users.py invite): the new user sees
+# nothing until they create a portfolio (or are granted one there). Both answer with the session cookie.
 # POST /default-portfolio {portfolio} — the Config tab's "Make default": the user's own default
 # portfolio, which api/config's defaultPortfolio then names (see default_portfolio).
 # GET /me — {user, admin, restart, publicUrl, default}: who is logged in, their default portfolio, whether they are an admin (the global
@@ -195,10 +195,21 @@ def script_env():
 USER_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 COOKIE = "pv_session"
 PORTFOLIO_ROUTES = ("/api/portfolio", "/api/positions", "/api/activities", "/api/cash")
+# All this server ever serves as a file, matched exactly: a new file in web/ must be added here.
+PAGE_FILES = frozenset(("/login.html", "/portfolioviz.html", "/portfolioviz.css",
+                        "/portfolioviz.model.js", "/portfolioviz.view.js"))
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    # http.server's file serving (path translation, symlinks, directory listings) is reached only
+    # for these names — both GET and HEAD come through here.
+    def send_head(self):
+        if self.path.split("?", 1)[0] not in PAGE_FILES:
+            self.send_error(404)
+            return None
+        return super().send_head()
 
     def finish(self):
         # every request is a thread of its own, and its database connection must not outlive it
@@ -310,9 +321,9 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
     def credentials(self):
         try:
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
-            return str(req.get("user") or "").strip(), str(req.get("password") or "")
+            return str(req.get("user") or "").strip(), str(req.get("password") or ""), str(req.get("invite") or "").strip()
         except ValueError:
-            return "", ""
+            return "", "", ""
 
     def start_session(self, status, user):
         secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
@@ -326,7 +337,7 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def login(self):
-        user, pw = self.credentials()
+        user, pw, _ = self.credentials()
         row = db.user(user) if USER_NAME.match(user) else None
         if not row or not db.check_password(pw, row["pw_hash"]):
             self.send_text(403, "wrong user name or password")
@@ -334,12 +345,21 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         self.start_session(200, user)
 
     def register(self):
-        user, pw = self.credentials()
+        user, pw, invite = self.credentials()
+        # the invite first: without one, nothing here says which names exist, and nothing costs a hash
+        if not db.invite_open(invite):
+            self.send_text(403, "that invite is not valid - ask your admin for a new one")
+            return
         if not USER_NAME.match(user):
             self.send_text(400, "a user name is letters, digits, '.', '-' and '_', at most 40")
             return
+        if len(pw) < db.MIN_PASSWORD:
+            self.send_text(400, f"a password has at least {db.MIN_PASSWORD} characters")
+            return
         try:
-            db.create_user(user, pw)
+            if not db.create_user(user, pw, invite):
+                self.send_text(403, "that invite is not valid - ask your admin for a new one")
+                return
         except sqlite3.IntegrityError:
             self.send_text(409, f"the user name {user} is taken")
             return

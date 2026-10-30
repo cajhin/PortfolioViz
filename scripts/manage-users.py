@@ -9,15 +9,20 @@ manage-portfolios.py.
     manage-users.py delete  <user>
     manage-users.py list-users
     manage-users.py list-portfolios                           # every portfolio, and who may open it
+    manage-users.py invite [--days N]                         # a one-time invite, 7 days by default
+    manage-users.py list-invites
+    manage-users.py revoke-invite <id>                        # only one not used yet
 
 server.py lets nobody in without a login, and shows a user only the portfolios granted to them —
-scripts/db.py's `user_portfolio`. Anyone who can reach the page can also create a user there
-("Create user"), who then sees only the portfolios they create. Every portfolio that existed
-before, or that a script made (an agent's game), is granted here. A grant
+scripts/db.py's `user_portfolio`. Someone given an invite (hand it over offline; it is shown only
+when made) can also create a user on the page ("Create user"), who then sees only the portfolios
+they create. Every portfolio that existed before, or that a script made (an agent's game), is
+granted here. A grant
 lets the user change the portfolio too (rename, import, transactions), unless --read-only.
 
 A password is read from the terminal, never the command line (it would land in the shell's
-history); piped in, its first line is the password. Every answer is one JSON object; on error
+history); piped in, its first line is the password. It needs at least 10 characters (db.py's
+MIN_PASSWORD). Every answer is one JSON object; on error
 {"ok": false, "error": ..., "hint": ...}, exit code 1.
 """
 import getpass, sqlite3, sys
@@ -35,6 +40,8 @@ def password(prompt):
         pw = getpass.getpass(prompt, stream=sys.stderr)
         if getpass.getpass("again: ", stream=sys.stderr) != pw:
             raise Refusal("the two passwords differ")
+    if len(pw) < db.MIN_PASSWORD:
+        raise Refusal(f"a password has at least {db.MIN_PASSWORD} characters")
     return pw
 
 
@@ -92,6 +99,18 @@ def delete(name):
     return {"deleted": name}
 
 
+def invite(days):
+    if days < 1:
+        raise Refusal("an invite lasts at least 1 day")
+    return db.new_invite(days)
+
+
+def revoke_invite(invite_id):
+    if not db.revoke_invite(invite_id):
+        raise Refusal(f"no unused invite {invite_id!r}", "manage-users.py list-invites shows them")
+    return {"revoked": invite_id}
+
+
 def configure(sub):
     for cmd in ("add", "passwd", "delete"):
         sub.add_parser(cmd).add_argument("user")
@@ -100,6 +119,9 @@ def configure(sub):
     r = sub.add_parser("revoke"); r.add_argument("user"); r.add_argument("portfolio", nargs="+")
     sub.add_parser("list-users")
     sub.add_parser("list-portfolios")
+    sub.add_parser("invite").add_argument("--days", type=int, default=db.INVITE_DAYS)
+    sub.add_parser("list-invites")
+    sub.add_parser("revoke-invite").add_argument("id")
 
 
 def dispatch(a):
@@ -115,6 +137,12 @@ def dispatch(a):
         return delete(a.user)
     if a.cmd == "list-portfolios":
         return list_portfolios()
+    if a.cmd == "invite":
+        return invite(a.days)
+    if a.cmd == "list-invites":
+        return {"invites": db.invites()}
+    if a.cmd == "revoke-invite":
+        return revoke_invite(a.id)
     return {"users": db.users()}
 
 

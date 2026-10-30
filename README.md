@@ -4,7 +4,7 @@ Coded by (and for) Claude, I only made the design decisions.
 To init:
 1. clone repo; run `scripts/sqlite-install.sh` — installs sqlite3 if missing and creates the database (data/portfolio.db, not in git) with the base registry and settings
 2. settings live in the database: `python3 scripts/db.py config` shows them, `python3 scripts/db.py config set timelineStart '"2019-01-01"'` changes one; adjust timeline start to your liking (default 1.1.2019; careful, 30 years back will need to pull a lot of price history that is probably irrelevant to today's stock market)
-3. run start.sh for local webserver; create a user on the login page
+3. run `scripts/manage-users.py add <user>` for your own user, then start.sh for local webserver, and log in. To let someone else create a user on the login page, give them a one-time invite from `scripts/manage-users.py invite`
 4. "Create new portfolio" on the Config tab — Normal (a regular portfolio, every transaction editable) or Game (you cannot edit the past, only buy and sell now; starts with €10,000). Fill a normal one on the Transactions tab: import a Trade Republic transaction export (re-importing an overlapping export only adds what is new), paste transactions as CSV (any broker — a script or an AI can convert its statement), or enter them by hand (new instruments are registered from there too, by ISIN and Yahoo symbol)
 5. click [Update]; this pulls all missing daily EOB ticks for 1.1.2019..today for the current portfolio's stocks from Yahoo (thank you Y).
 

@@ -70,7 +70,7 @@ def conn():
 # time a script opens it. Each step takes one version to the next, and holds back on what is not
 # there (a table a much older database never had is simply created, by schema.sql, afterwards).
 
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 
 def _columns(c, table):
@@ -214,8 +214,12 @@ def _to_14(c):
         c.execute("ALTER TABLE user ADD COLUMN default_portfolio TEXT REFERENCES portfolio (id) ON DELETE SET NULL")
 
 
+def _to_15(c):
+    """Creating a user on the page takes an invite: a new table, which schema.sql creates."""
+
+
 MIGRATIONS = {2: _to_2, 3: _to_3, 4: _to_4, 5: _to_5, 6: _to_6, 7: _to_7, 8: _to_8, 9: _to_9, 10: _to_10,
-              11: _to_11, 12: _to_12, 13: _to_13, 14: _to_14}
+              11: _to_11, 12: _to_12, 13: _to_13, 14: _to_14, 15: _to_15}
 
 
 def migrate(c):
@@ -693,6 +697,8 @@ def strategy_history(pid):
 # login. The scripts themselves never ask: a command line is the admin's.
 
 SESSION_DAYS = 30
+MIN_PASSWORD = 10      # for a new password; one set before this still logs in
+INVITE_DAYS = 7
 
 
 def hash_password(pw):
@@ -730,11 +736,19 @@ def set_user_default(name, pid):
         return c.execute("UPDATE user SET default_portfolio = ? WHERE name = ?", (pid, name)).rowcount
 
 
-def create_user(name, pw):
-    """sqlite3.IntegrityError if the name is taken."""
+def create_user(name, pw, invite=None):
+    """True once created; sqlite3.IntegrityError if the name is taken. With an invite (the page's way
+    in), that is used up in the same transaction, so two requests cannot share one and a taken name
+    costs none — False, and no user, if it is not open. The slow hash stays outside the write lock."""
+    pw_hash = hash_password(pw)
+    now = datetime.now().isoformat(timespec="seconds")
     with tx() as c:
-        c.execute("INSERT INTO user (name, pw_hash, created) VALUES (?, ?, ?)",
-                  (name, hash_password(pw), datetime.now().isoformat(timespec="seconds")))
+        if invite is not None and not c.execute(
+                "UPDATE invite SET used_at = ?, used_by = ? WHERE token_hash = ? AND used_at IS NULL AND expires > ?",
+                (now, name, _token_hash(invite), now)).rowcount:
+            return False
+        c.execute("INSERT INTO user (name, pw_hash, created) VALUES (?, ?, ?)", (name, pw_hash, now))
+    return True
 
 
 def set_password(name, pw):
@@ -802,6 +816,40 @@ def session_user(token):
 def end_session(token):
     with tx() as c:
         c.execute("DELETE FROM session WHERE token_hash = ?", (_token_hash(token),))
+
+
+# An invite lets one person create a user on the page: made by the admin (manage-users.py), handed
+# over offline, good once and until it expires. Only its hash is kept, so it is shown only when made.
+# Its id, for listing and revoking, is the hash's first 12 characters.
+def new_invite(days=INVITE_DAYS):
+    token = secrets.token_urlsafe(16)
+    now = datetime.now()
+    expires = (now + timedelta(days=days)).isoformat(timespec="seconds")
+    with tx() as c:
+        c.execute("INSERT INTO invite (token_hash, created, expires) VALUES (?, ?, ?)",
+                  (_token_hash(token), now.isoformat(timespec="seconds"), expires))
+    return {"invite": token, "id": _token_hash(token)[:12], "expires": expires}
+
+
+def invite_open(token):
+    """Whether an invite can still be used — asked first, before a request costs a password hash."""
+    return bool(conn().execute("SELECT 1 FROM invite WHERE token_hash = ? AND used_at IS NULL AND expires > ?",
+                               (_token_hash(token), datetime.now().isoformat(timespec="seconds"))).fetchone())
+
+
+def invites():
+    return [{"id": r["token_hash"][:12], "created": r["created"], "expires": r["expires"],
+             "used_at": r["used_at"], "used_by": r["used_by"]}
+            for r in rows("SELECT * FROM invite ORDER BY created")]
+
+
+def revoke_invite(invite_id):
+    """Only one not used yet: a used one stays, as the record of who came in by it."""
+    if len(invite_id or "") != 12:
+        return 0
+    with tx() as c:
+        return c.execute("DELETE FROM invite WHERE substr(token_hash, 1, 12) = ? AND used_at IS NULL",
+                         (invite_id,)).rowcount
 
 
 # A user's API tokens, each bound to one portfolio: looked up by hash like a session, but no expiry —

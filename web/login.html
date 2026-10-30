@@ -26,6 +26,7 @@
   <input id="user" autocomplete="username" placeholder="User name" required autofocus>
   <input id="pw" type="password" autocomplete="current-password" placeholder="Password" required>
   <input id="pw2" type="password" autocomplete="new-password" placeholder="Password again" hidden>
+  <input id="invite" autocomplete="off" placeholder="Invite (from your admin)" hidden>
   <div class="row">
     <button type="submit" class="dt-addsel" id="submit">Log in</button>
     <a href="#" id="switch">Create user</a>
@@ -52,6 +53,8 @@
     $('pw2').hidden = !register;
     $('warn').hidden = !register;
     $('pw2').required = register;
+    $('invite').hidden = !register;
+    $('invite').required = register;
     $('pw').autocomplete = register ? 'new-password' : 'current-password';
     $('msg').textContent = '';
   });
@@ -62,7 +65,8 @@
     try {
       const r = await fetch(register ? 'register' : 'login', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user: $('user').value.trim(), password: $('pw').value }) });
+        body: JSON.stringify({ user: $('user').value.trim(), password: $('pw').value,
+                               ...(register && { invite: $('invite').value.trim() }) }) });
       if (!r.ok) throw new Error((await r.text()).trim() || `${r.status} ${r.statusText}`);
       location.href = next;
     } catch (err) {
