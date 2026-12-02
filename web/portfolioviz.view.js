@@ -396,8 +396,10 @@ function priceRows(d) {
       ? ` (${foreignSymbol(end.ccy)}${(Math.abs(end.raw) > 100 ? fmt('plain0') : fmt('plain2')).format(end.raw)})`
       : ''}`
     : '';
+  // per share, in % of the price paid, and for all the shares held — all three since the purchase,
+  // so the total is the shares times the per-share change, not d.gain (the range's, on a range pick)
   const priceChange = Number.isFinite(paid) && Number.isFinite(priceOn) && paid > 0
-    ? tipRow('Price change', `${fmtSignedMoneyAdaptive(priceOn - paid)} (${fmtPct((priceOn - paid) / paid * 100)} ${fmtSignedMoneyAdaptive(d.gain)})`, posNeg(priceOn - paid))
+    ? tipRow('Price change', `${fmtSignedMoneyAdaptive(priceOn - paid)} (${fmtPct((priceOn - paid) / paid * 100)} ${fmtSignedMoneyAdaptive(d.shares * (priceOn - paid))})`, posNeg(priceOn - paid))
     : '';
   if (VIEW !== 'map') {
     return (Number.isFinite(paid) ? tipRow('Purchase price', fmtMoneyPre(paid)) : '') +
@@ -511,9 +513,12 @@ function attachTip(items, nodes) {
         (d.state === 'flat' ? '' :
           tipRow(VIEW === 'map' && rangeFrom() ? 'Change' : MODE === 'rel' ? 'Ahead by' : rangeFrom() ? 'Over the range' : 'Unrealised',
                  `${fmtMoney2(d.gain)} (${fmtPct(d.ret)})`, posNeg(d.gain))) +
+        // the annualised figure extrapolates the one above it, so it closes the range's block;
+        // everything below the divider is measured from the actual purchase, whatever the range
+        tipIrrRow(d, 'Annualised (CAGR)') +
+        `<div class="sep">${rangeFrom() ? 'Since buy' : ''}</div>` +
         priceRows(d) +
         (d.divHeld > 0 ? tipRow('Dividends', fmtMoney2(d.divHeld), 'income') : '') +
-        tipIrrRow(d, 'Annualised (CAGR)') +
         (Math.abs(d.relPre) > 0.005
           ? tipSaleRows(d) +
             tipRow('Realised (pre-tax)', fmtMoney2(d.relPre), d.relPre >= 0 ? 'realized' : 'neg')
@@ -685,6 +690,16 @@ function sourceTag(d) {
    flipping "Show €" or picking a date doesn't silently drop the order back to the default. */
 const SORTS = new Map();                  // table id → { col, dir } while a sort is in force
 
+// The order each table is drawn in before any click, named by its header so the header can say so
+// from the start: biggest first for figures, newest first for trades, A→Z for names. Applying it
+// is what makes the bold header true — the renderers' own pre-sorts merely agree with it.
+const DEFAULT_SORTS = {
+  tbl: ['Current value', -1],
+  tblClosedPositions: ['Realised (pre-tax)', -1],
+  tblTrades: ['Date', -1],
+  tblWatch: ['Position', 1],
+};
+
 // A cell's text as something orderable, or null for "no value" — a dash is the absence of a figure,
 // not a small one, so those rows sit at the bottom whichever direction is asked for.
 //
@@ -750,8 +765,10 @@ function markSortHeaders(id, st) {
 // wanted in — biggest first for figures, A→Z for names — decided from the data rather than from a
 // hand-kept list of which column is which; a second click reverses whatever that was.
 function makeSortable(id) {
+  const [defLabel, defDir] = DEFAULT_SORTS[id] || [];
   document.querySelectorAll(`#${id} thead th`).forEach((th, i) => {
     th.classList.add('sortable');
+    if (th.textContent.trim() === defLabel && !SORTS.has(id)) SORTS.set(id, { col: i, dir: defDir });
     th.addEventListener('click', () => {
       const st = SORTS.get(id);
       let dir;
