@@ -354,6 +354,9 @@
   .tip .spark.pos path { stroke: var(--series-2); }
   .tip .spark.neg path { stroke: var(--loss); }
   .tip .sparkzero { stroke: var(--border); stroke-width: 1; }
+  /* the position since its first buy, behind the range's line — on a timeline of its own */
+  .tip .spark path.sparktotal { stroke: var(--text-muted); stroke-width: 1.1; opacity: 0.6; }
+  .tip .spark path.sparktotal.inrange { stroke: var(--text-primary); opacity: 0.7; }
   /* trades inside the window. The stroke is the tooltip's own background, so two dots landing
      close together still read as two — the same trick the detail chart's .dtmark uses. */
   .tip .sparkmark { stroke: var(--surface-1); stroke-width: 1.1; }

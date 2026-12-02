@@ -423,41 +423,59 @@ function sparkline(d) {
   }
 }
 function sparkSvg(d) {
-  // rangeFrom/rangeTo, not AS_FROM/AS_OF directly: both the map and the pie reconstruct, and this
-  // keeps the sparkline bounded to whichever one is on screen the same way the figures beside it are.
-  // The 1D preset is the one exception: a two-point line has nothing to show, so the chart borrows
-  // a year back from the same end date instead — the price rows and gain figure elsewhere in this
-  // same tooltip still describe the actual one-day range, only the chart's own window widens.
+  // Two lines, each on a timeline and a scale of its own across the full width: the range picked
+  // (rangeFrom/rangeTo, the window the figures above describe) in colour, and behind it in grey
+  // the position since its first buy up to the same end — the tooltip's "Range" and "Total".
+  // A one-day range has nothing to draw, and no range is no range line: then the total line alone
+  // is the graph, still grey — colour means the range.
   const to = rangeTo();
-  const from = (AS_SPAN && AS_SPAN.key === '1d') ? shiftDate(to, -12, 0) : rangeFrom();
-  const path = pricePath(d, from, to);
-  if (!path) { warmSeries(d); return ''; }        // not loaded yet — have it ready for next time
+  const firstBuy = dealsOf(d).reduce((m, t) => (!m || t.datetime < m) ? t.datetime : m, '').slice(0, 10);
+  const total = firstBuy ? pricePath(d, firstBuy, to) : null;
+  const range = rangeFrom() && !(AS_SPAN && AS_SPAN.key === '1d') ? pricePath(d, rangeFrom(), to) : null;
+  if (!total && !range) { warmSeries(d); return ''; }   // not loaded yet — have it ready for next time
+  const main = range || total, back = range ? total : null;
 
-  // x is keyed to the position in the *whole* window, not to the drawn point's place in the
-  // strided list — so a trade marker and the line agree about where a date sits even though only
-  // every nth close is actually plotted.
+  const { w, h } = SPARK;
+  const fg = sparkLine(main);
+  const zero = fg.lo <= 0 && fg.hi >= 0
+    ? `<line x1="0" y1="${fg.y(0).toFixed(1)}" x2="${w}" y2="${fg.y(0).toFixed(1)}" class="sparkzero"/>` : '';
+  return `<div class="sparkwrap"><svg class="spark ${main[main.length - 1].pct >= 0 ? 'pos' : 'neg'}" ` +
+    `viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">` +
+    `${zero}${back ? totalPaths(back, rangeFrom()) : ''}` +
+    `<path${range ? '' : ' class="sparktotal"'} d="${fg.dAttr}"/>${sparkMarks(d, main, fg.x, fg.y)}</svg></div>`;
+}
+
+// The grey since-buy line behind a range's: from the range's start date on, the part the range
+// covers, it turns to the text colour (black, or white in the dark theme).
+function totalPaths(path, from) {
+  const line = sparkLine(path);
+  const at = lastIndexAtOrBefore(path, from);
+  if (at <= 0) return `<path class="sparktotal inrange" d="${line.dAttr}"/>`;  // range starts before the first buy
+  const [before, after] = line.split(at);
+  return `<path class="sparktotal" d="${before}"/><path class="sparktotal inrange" d="${after}"/>`;
+}
+
+// One path across the sparkline's full width and height. x is keyed to the position in the
+// *whole* window, not to the drawn point's place in the strided list — so a trade marker and the
+// line agree about where a date sits even though only every nth close is actually plotted.
+// Strided to at most SPARK.max points (seven years of closes is ~1800, and past a couple of
+// hundred they land closer together than the line is wide); the last point is always kept, so
+// the line ends where the figures above it say it does.
+function sparkLine(path) {
   const { w, h, pad } = SPARK;
   const lo = Math.min(...path.map(p => p.pct)), hi = Math.max(...path.map(p => p.pct));
   const span = hi - lo || 1;                       // a dead-flat line sits on the middle, not at 0/0
   const x = i => pad + i * (w - 2 * pad) / Math.max(1, path.length - 1);
   const y = v => h - pad - (v - lo) / span * (h - 2 * pad);
-
-  // stride to at most SPARK.max points: seven years of daily closes is ~1800 of them, and past a
-  // couple of hundred they land closer together than the line is wide. The last point is kept
-  // whatever the stride lands on, so the line always ends where the figures above it say it does.
   const step = Math.ceil(path.length / SPARK.max);
   const keep = path.map((p, i) => i).filter(i => i % step === 0);
   if (keep[keep.length - 1] !== path.length - 1) keep.push(path.length - 1);
-  const dAttr = keep.map((i, n) => `${n ? 'L' : 'M'}${x(i).toFixed(1)} ${y(path[i].pct).toFixed(1)}`).join(' ');
-
-  const last = path[path.length - 1].pct;
-  // the zero line only where zero is actually in view — otherwise it would sit on an edge and
-  // read as the axis rather than as "where this started"
-  const zero = lo <= 0 && hi >= 0
-    ? `<line x1="0" y1="${y(0).toFixed(1)}" x2="${w}" y2="${y(0).toFixed(1)}" class="sparkzero"/>` : '';
-  return `<div class="sparkwrap"><svg class="spark ${last >= 0 ? 'pos' : 'neg'}" ` +
-    `viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">` +
-    `${zero}<path d="${dAttr}"/>${sparkMarks(d, path, x, y)}</svg></div>`;
+  const draw = ix => ix.map((i, n) => `${n ? 'L' : 'M'}${x(i).toFixed(1)} ${y(path[i].pct).toFixed(1)}`).join(' ');
+  // split at index `at`: the part before it, and the part from it on — both carry the point at
+  // `at` itself, so the two meet without a gap
+  const split = at => [draw([...keep.filter(i => i < at), at]),
+                       draw([at, ...keep.filter(i => i > at)])];
+  return { x, y, lo, hi, dAttr: draw(keep), split };
 }
 
 // The buys and sells that happened inside the window, as dots on the line. One dot per date
@@ -508,16 +526,18 @@ function attachTip(items, nodes) {
         tipHead(d, false) +
         `<div class="pf">${[d.depot, posPriceStamp(d)].filter(Boolean).join(' · ')}</div>` +
         tipRow('Share', fmtShare(d.share)) +
+        // with a range picked: the range's own block, then the same position since its purchase;
+        // without one, everything is since the purchase and the tooltip is one "Total" block
+        `<div class="sep">${rangeFrom() ? 'Range' : 'Total'}</div>` +
         tipRow(purLabel(true), fmtMoney2(d.pur)) +
         tipRow(posCurLabel(d), fmtMoney2(d.cur)) +
         (d.state === 'flat' ? '' :
           tipRow(VIEW === 'map' && rangeFrom() ? 'Change' : MODE === 'rel' ? 'Ahead by' : rangeFrom() ? 'Over the range' : 'Unrealised',
                  `${fmtMoney2(d.gain)} (${fmtPct(d.ret)})`, posNeg(d.gain))) +
-        // the annualised figure extrapolates the one above it, so it closes the range's block;
-        // everything below the divider is measured from the actual purchase, whatever the range
-        tipIrrRow(d, 'Annualised (CAGR)') +
-        `<div class="sep">${rangeFrom() ? 'Since buy' : ''}</div>` +
+        // each block's annualised figure extrapolates that block's change, so it closes it
+        (rangeFrom() ? tipIrrRow(d, 'Annualised (CAGR)') + `<div class="sep">Total</div>` : '') +
         priceRows(d) +
+        tipIrrRow(rangeFrom() ? { ...d, irr: d.irrTotal, benchIrr: NaN } : d, 'Annualised (CAGR)') +
         (d.divHeld > 0 ? tipRow('Dividends', fmtMoney2(d.divHeld), 'income') : '') +
         (Math.abs(d.relPre) > 0.005
           ? tipSaleRows(d) +

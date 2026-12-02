@@ -714,6 +714,8 @@ async function computeAsOf(dateStr, fromStr = null) {
       cur, pur, gain, ret: pur > 0 ? gain / pur * 100 : 0,
       state: pur <= 0 || Math.abs(gain) < 0.005 ? 'flat' : (gain > 0 ? 'gain' : 'loss'),
       irr: asOfIrr(lots, cur, dateStr), divHeld: 0, firstActivity: d.firstActivity,
+      // the same, since the actual purchase rather than the range's start — the tooltip's "Total"
+      irrTotal: needsFrom ? asOfIrr(heldLots, cur, dateStr) : asOfIrr(lots, cur, dateStr),
       lastPrice: closeAtD * factor, lastPriceDate: dateStr,
       // purely informational, and never fed back into pur/gain/ret above: what the shares held
       // *now* (sharesAtD, the same count `cur` prices) would have cost bought at the start date's
