@@ -235,18 +235,18 @@ file itself while the server runs is not safe. `$PORTFOLIO_DB` points every scri
 database file, e.g. a copy to try something on.
 
 **Deploying.** Run `./deploy.sh` on dev to copy the current working versions of Git-tracked
-files to `jjj@cube:/mnt/data/web/portfolioviz/` using rsync over SSH. First it requires a clean
-local Git working tree: staged changes, unstaged changes, and untracked files stop deployment
-before any remote action (ignored files are allowed). Git metadata and untracked files are
-excluded from the transfer. `./deploy.sh -n` also checks cleanliness before previewing the transfer.
-Existing production files outside the transfer, including `data/portfolio.db`, remain in place.
-Before copying, the script backs up the production database with the existing production code
-and verifies the backup exists. After copying, it runs database migrations as `jjj`, restarts
-`portfolioviz` with sudo, then checks service activity and HTTP responses on cube's port 8000.
-Every step stops on failure. All steps reuse one SSH connection, closed on script exit, so
-password authentication requires one SSH password plus one sudo password. SSH allocates a
-terminal for sudo when restarting the service.
-Dry runs only preview the transfer; they do not back up, migrate, or restart.
+files to production through cube's web share (`/Volumes/web/portfolioviz` on macOS,
+`/mnt/web/portfolioviz` on Linux, or `$PORTFOLIOVIZ_SHARE`) — no SSH. It stops unless the share
+holds the production copy and the local Git working tree is clean (staged, unstaged or untracked
+files; ignored files are allowed), and warns when the deploy changes the schema version. Then it
+backs up the production database by copying its file to the NAS (`portfolio-<time>-predeploy.db`
+in db.py's backup folder, or `$PORTFOLIO_BACKUP_DIR`) and checking the copy's integrity — SQLite
+can't open a database over SMB — copies the files with rsync, and checks HTTP on `cube:8000`.
+Git metadata and untracked files are excluded; production files outside the transfer, including
+`data/portfolio.db`, stay in place. It neither migrates nor restarts: an admin's "Restart Server"
+on the page does, and the restarted server migrates on its first open. `./deploy.sh -n` previews
+the transfer only. `deploy.sh.old` is the former SSH deploy (backup, migrate and `sudo systemctl
+restart` on cube), kept for reference.
 Before a deploy with a schema change, try it on a copy of prod's latest backup here
 (`$PORTFOLIO_DB`, check_portfolio.js). Never copy dev's database to prod.
 
