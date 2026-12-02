@@ -101,15 +101,19 @@ const LIVE_PATH = 'api/live';
    WATCHLIST is that portfolio's own list of instruments it tracks without holding.
    TIMELINE_START / BENCH_LABEL start at sensible defaults and are overwritten by ingest() from
    the settings — kept as ordinary globals, not a nested CONFIG object, so every reader still just
-   reads a plain name the way it does for everything else here. */
-let ITEMS = [], CLOSED = [], TRADES = [], NAMES = new Map(), PRICES = new Map(), SECTORS = new Map(),
+   reads a plain name the way it does for everything else here.
+   UNPRICED holds the positions in instruments whose price source is `manual` (expired warrants,
+   with no prices at all): left out of ITEMS/CLOSED, so out of every figure, chart and total, and
+   listed only in the Positions tab's tables. CALC_TRADES is TRADES without their trades — what
+   every calculation reads; the Transactions tab still lists all of TRADES. */
+let ITEMS = [], CLOSED = [], UNPRICED = [], TRADES = [], CALC_TRADES = [], NAMES = new Map(), PRICES = new Map(), SECTORS = new Map(),
     LIVE = new Map(),             // instrument id → its live price, see LIVE_PATH
     INSTRUMENTS = new Map(),      // registry rows, keyed by ISIN
     SOURCES = new Map(),          // instrument id → its price source row, for the Source column
     BENCH = [], CCY = 'EUR',
     MODE = 'abs',                                      // 'abs' | 'rel' (vs. the benchmark)
     // any of the view switcher's own views; the Transactions tab reloads onto itself this way
-    VIEW = ['pie', 'positions', 'trades', 'watch', 'config']
+    VIEW = ['pie', 'chart', 'positions', 'trades', 'watch', 'config']
       .find(v => v === new URLSearchParams(location.search).get('view')) || 'map',
     AS_OF = null,                                      // an ISO date, or null for "today"
     AS_FROM = null,                                    // an ISO date, or null for "beginning of time"
@@ -309,7 +313,7 @@ function mergeConfig(configText, portfolioText) {
 // INSTRUMENTS carries each row under both its id and its ISIN (equal, for a security), so de-dupe
 // by object identity rather than trusting the map's own size.
 function watchedInstruments() {
-  const held = new Set([...ITEMS, ...CLOSED].map(d => d.identifier));
+  const held = new Set([...ITEMS, ...CLOSED, ...UNPRICED].map(d => d.identifier));
   return [...new Set(INSTRUMENTS.values())]
     .filter(inst => WATCHLIST.has(inst.id) || WATCHLIST.has(inst.isin))
     .filter(inst => !held.has(inst.id) && !held.has(inst.isin));
@@ -337,11 +341,16 @@ function benchSeriesPath(configText, instrumentsText) {
 // *now*. Sell something for more than it cost and buy the next thing with the proceeds, and that
 // basis grows while the money put in has not moved: the tile counts the enlarged stake, this counts
 // only the original one. The gap between them is profit that has been put back to work.
-function netCapital(rows = TRADES) {
+function netCapital(rows = CALC_TRADES) {
   return -rows.reduce((t, x) => t + (SIGN[x.type] ?? 0) * num(x.amountNet), 0);
 }
 
 /* ---------- price series ---------- */
+// an instrument whose price source is `manual` — no prices, deliberately (see UNPRICED)
+const isUnpriced = id => {
+  const inst = INSTRUMENTS.get(id);
+  return !!inst && (SOURCES.get(inst.id) || {}).source === 'manual';
+};
 const SERIES_CACHE = new Map();
 // The series for a position is its registry row's id — never derived from the display name, so
 // renaming a position on screen can never silently point the chart at a different series.
@@ -351,27 +360,45 @@ const seriesKey = d => {
 };
 const seriesPath = id => `api/prices?id=${encodeURIComponent(id)}`;
 
+// A load that failed for any reason but "no prices" (a 404) — a dropped connection, a 5xx, a
+// body that wouldn't parse — is tried twice more, and if it still fails it is NOT remembered, so
+// the next reader asks again; SERIES_FAILED says why for whoever has to report a gap. Remembering
+// a passing failure used to leave the position out of every figure for the rest of the visit.
+const SERIES_FAILED = new Map();          // key → the last failure, while loads of it keep failing
 async function loadSeries(key) {
   if (!key) return null;
   if (SERIES_CACHE.has(key)) return SERIES_CACHE.get(key);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise(done => setTimeout(done, 300 * attempt));
+    const res = await fetchSeries(key);
+    if (res.ok || res.status === 404) {
+      SERIES_FAILED.delete(key);
+      SERIES_CACHE.set(key, res.series || null);
+      return res.series || null;
+    }
+    SERIES_FAILED.set(key, res.why);
+  }
+  return null;
+}
+async function fetchSeries(key) {
   let out = null;
   try {
     const r = await fetch(seriesPath(key), { cache: 'no-store' });
-    if (r.ok) {
-      const file = splitMeta(await r.text());
-      // raw/ccy are the quote before update_prices.py converted it — carried so a price can be
-      // shown in the currency it actually trades in alongside the portfolio-currency figure.
-      // Absent from an old hand-maintained series, so every reader has to tolerate 0 and ''.
-      const rows = parseCSV(file.body)
-        .map(x => ({ date: x.date, close: num(x.close),
-                     raw: num(x.close_raw), ccy: x.quote_currency || '' }))
-        .filter(x => x.date && x.close > 0)
-        .sort((a, b) => a.date < b.date ? -1 : 1);
-      if (rows.length) out = { rows: withLive(rows, LIVE.get(key)), meta: file.meta };
-    }
-  } catch { /* no series for this position */ }
-  SERIES_CACHE.set(key, out);
-  return out;
+    if (!r.ok) return { ok: false, status: r.status, why: `HTTP ${r.status}` };
+    const file = splitMeta(await r.text());
+    // raw/ccy are the quote before update_prices.py converted it — carried so a price can be
+    // shown in the currency it actually trades in alongside the portfolio-currency figure.
+    // Absent from an old hand-maintained series, so every reader has to tolerate 0 and ''.
+    const rows = parseCSV(file.body)
+      .map(x => ({ date: x.date, close: num(x.close),
+                   raw: num(x.close_raw), ccy: x.quote_currency || '' }))
+      .filter(x => x.date && x.close > 0)
+      .sort((a, b) => a.date < b.date ? -1 : 1);
+    if (rows.length) out = { rows: withLive(rows, LIVE.get(key)), meta: file.meta };
+  } catch (err) {
+    return { ok: false, status: 0, why: String(err && err.message || err) };
+  }
+  return { ok: true, status: 200, series: out };
 }
 
 // A series with today's live price as its last point (see LIVE_PATH): appended after the newest
@@ -835,9 +862,78 @@ async function portfolioSeries(filter = null, cacheKey = 'ALL') {
     if (rows.length || value > 0) rows.push({ date, close: index, value });
   }
 
-  const result = { rows };
-  SERIES_INDEX_CACHE.set(cacheKey, result);
+  // positions whose prices could not be loaded (not: have none) are missing from every row —
+  // said, and not cached, so the next call tries them again
+  const failed = source.filter(d => SERIES_FAILED.has(seriesKey(d))).map(d => d.label || d.name);
+  const result = { rows, failed };
+  if (!failed.length) SERIES_INDEX_CACHE.set(cacheKey, result);
   return result;
+}
+
+// The Chart tab's three lines, one row per day of portfolioSeries' calendar within the range:
+//   value — what the holdings were worth (portfolioSeries' own `value`)
+//   cost  — the money put in, net: every buy's amountNet (price + fee) in, every sale's amountNet
+//           (proceeds after fee and tax) out, summed since the first trade whatever the range —
+//           so it drops on a sale by what came back, and can go below zero after profitable ones
+//   bench — the same money in the benchmark instead: from the range's first day, the portfolio's
+//           value then bought as index units (no range: nothing, the first buy is the first
+//           flow), then every later buy buys units and every sale sells that many euros of them.
+//           A sale bigger than what the index position is worth empties it — it never goes short;
+//           `benchEmptied` says that happened.
+// Cash and dividends are in none of them, as everywhere on this page. `liveValue`, when given, is
+// appended as today's value (the live total the header shows) if the closes end before today.
+async function moneySeries(fromStr, toStr, liveValue = null) {
+  const whole = await portfolioSeries();
+  const all = whole.rows.filter(r => r.date <= toStr);
+  const rows = all.filter(r => !fromStr || r.date >= fromStr).map(r => ({ date: r.date, value: r.value }));
+  if (liveValue != null && rows.length && rows[rows.length - 1].date < toStr)
+    rows.push({ date: toStr, value: liveValue });
+  if (!rows.length) return { rows, benchEmptied: false, failed: whole.failed };
+
+  const flows = CALC_TRADES.filter(isDeal)
+    .map(t => ({ date: (t.datetime || '').slice(0, 10), v: (t.type === 'buy' ? 1 : -1) * num(t.amountNet) }))
+    .filter(f => f.date && Number.isFinite(f.v) && f.v)
+    .sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+
+  const start = rows[0].date;
+  let cost = 0, i = 0;
+  for (; i < flows.length && flows[i].date <= start; i++) cost += flows[i].v;
+  // with a range the index position starts as the portfolio's value on its first day and the
+  // flows of that day are already in it; with none, it starts empty and they are the first flows
+  const ranged = !!fromStr;
+  let units = 0, emptied = false, j = 0;
+  if (ranged) {
+    const px = benchClose(start);
+    units = Number.isFinite(px) && px > 0 ? rows[0].value / px : NaN;
+    j = i;
+  }
+  for (const r of rows) {
+    for (; i < flows.length && flows[i].date <= r.date; i++) cost += flows[i].v;
+    for (; j < flows.length && flows[j].date <= r.date; j++) {
+      const px = benchClose(flows[j].date);
+      if (!(px > 0)) { units = NaN; continue; }
+      units += flows[j].v / px;
+      if (units < 0) { units = 0; emptied = true; }
+    }
+    r.cost = cost;
+    const px = benchClose(r.date);
+    r.bench = Number.isFinite(units) && px > 0 ? units * px : NaN;
+  }
+  return { rows, benchEmptied: emptied, failed: whole.failed };
+}
+
+// One position's value on each of `dates` — shares held that day (split-adjusted lots) times
+// that day's close, anchored like every other reader of its series; NaN while it isn't held, so a
+// line drawn from it has a gap there rather than a run along zero. The Chart tab's thin line.
+async function positionValues(d, dates) {
+  const series = await loadSeries(seriesKey(d));
+  if (!series) return dates.map(() => NaN);
+  const deals = splitAdjustedDeals(d), factor = anchorFactor(d, series);
+  return dates.map(date => {
+    const shares = lotShares(survivingLots(deals, { until: date }));
+    const px = seriesCloseAt(series.rows, date);
+    return shares > 1e-9 && px != null ? shares * px * factor : NaN;
+  });
 }
 
 // The realised side of the same as-of pick: every sell (and its dividends/taxes) booked on or
@@ -928,7 +1024,7 @@ async function computeAsOfRealized(dateStr, fromStr = null) {
   };
   const result = {
     open: rows.filter(d => !d.sold), closed: rows.filter(d => d.sold),
-    ...incomeAndTax(TRADES.filter(inRange)),
+    ...incomeAndTax(CALC_TRADES.filter(inRange)),
     realizedTotal: rows.reduce((t, d) => t + d.relPre, 0),
   };
   AS_OF_REALIZED_CACHE.set(cacheKey, result);
@@ -1250,9 +1346,9 @@ function build(rows) {
   });
 
   ({ divTotal: DIV_TOTAL, divRows: DIV_ROWS, taxTotal: TAX_TOTAL, taxSplit: TAX_SPLIT } =
-    incomeAndTax(TRADES));
+    incomeAndTax(CALC_TRADES));
 
-  const grand = items.reduce((t, d) => t + d.cur, 0);
+  const grand = items.filter(d => !isUnpriced(d.identifier)).reduce((t, d) => t + d.cur, 0);
   items.forEach(d => { d.share = grand > 0 ? d.cur / grand : 0; });
 
   // depots in draw order: biggest by live value first, and that order is the pie's arc order
@@ -1344,12 +1440,15 @@ function ingest(configText, text, tradesText, instrumentsText, sourcesText, benc
     .filter(r => r.date && r.close > 0)
     .sort((a, b) => a.date < b.date ? -1 : 1), LIVE.get((INSTRUMENTS.get(benchIsin) || {}).id));
   TRADES = tradesText ? parseCSV(tradesText) : [];
+  CALC_TRADES = TRADES.filter(t => !isUnpriced(t.identifier));
   CASH = (cashText ? parseCSV(cashText) : [])
     .map(c => ({ ...c, amount: num(c.amount) }))
     .sort((a, b) => a.datetime < b.datetime ? -1 : 1);
   indexTrades();
   const all = build(parseCSV(text));
-  ITEMS = all.filter(d => !d.sold);
-  CLOSED = all.filter(d => d.sold).sort((a, b) => b.rel - a.rel);
-  if (!ITEMS.length && !CLOSED.length && !CASH.length) throw new Error(EMPTY_PORTFOLIO_MSG);
+  UNPRICED = all.filter(d => isUnpriced(d.identifier));
+  const priced = all.filter(d => !isUnpriced(d.identifier));
+  ITEMS = priced.filter(d => !d.sold);
+  CLOSED = priced.filter(d => d.sold).sort((a, b) => b.rel - a.rel);
+  if (!all.length && !CASH.length) throw new Error(EMPTY_PORTFOLIO_MSG);
 }

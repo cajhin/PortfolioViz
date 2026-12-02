@@ -116,7 +116,7 @@ function fmtClose(row) {
 // only borrows the start date for its own three range-aware columns (see renderMeta) and never
 // calls purLabel/gainLabel, so extending this to it changes nothing else. The closed-positions and
 // watch tables are always live — this reads null there and the wording falls back to the lifetime one.
-const isChartView = () => VIEW === 'map' || VIEW === 'pie' || VIEW === 'positions';
+const isChartView = () => VIEW === 'map' || VIEW === 'pie' || VIEW === 'chart' || VIEW === 'positions';
 const rangeFrom = () => (isChartView() && AS_FROM) ? AS_FROM : null;
 const rangeAt = () => (isChartView() && AS_OF) ? AS_OF : null;
 const rangeTo = () => rangeAt() || TODAY;
@@ -865,6 +865,17 @@ function renderMeta(items, closed = []) {
     });
     trs.push(tr);
   });
+  // positions with no prices (UNPRICED, still held): listed, but in no figure — the total included
+  UNPRICED.filter(d => !d.sold).forEach(d => {
+    const tr = document.createElement('tr');
+    tr.className = 'unpriced';
+    tr.title = 'No prices (price source "manual") — left out of every figure and total';
+    tr.innerHTML = `<td>${d.depot}</td><td class="src">no prices</td><td class="isin">${d.identifier}</td>` +
+      `<td class="posname">${d.label}</td><td>${d.shares.toLocaleString('de-DE')}</td>` +
+      `<td>${fmtMoney2(d.purAbs)}</td>` + '<td>–</td>'.repeat(5);
+    tr.querySelector('.posname').addEventListener('click', () => openDetail(d));
+    trs.push(tr);
+  });
   const s = totals(items);
   const sGain = s.cur - sumStart;
   const tr = document.createElement('tr'); tr.className = 'sub';
@@ -878,10 +889,10 @@ function renderMeta(items, closed = []) {
   applySort('tbl');
   renderClosedPositions();
 
-  // The headline tiles are live figures — unless a range is in force on the map or pie, where they
-  // are the range's (refreshHeader, once computeAsOf has the series it needs). Drawing the live ones
-  // here as well would flash the lifetime gain under a "Gain since …" label until then.
-  if (!((AS_OF || AS_FROM) && (VIEW === 'map' || VIEW === 'pie'))) renderHeaderTotals(ITEMS, CLOSED);
+  // The headline tiles are live figures — unless a range is in force on a view that uses it, where
+  // they are the range's (refreshHeader, once computeAsOf has the series it needs). Drawing the live
+  // ones here as well would flash the lifetime gain under a "Gain since …" label until then.
+  if (!headerRanged()) renderHeaderTotals(ITEMS, CLOSED);
 
   document.getElementById('loader').hidden = true;
   document.getElementById('app').hidden = false;
@@ -911,6 +922,7 @@ function startRenaming(cell, d) {
       saveLabelOverrides();
       applyLabelOverrides(ITEMS);
       applyLabelOverrides(CLOSED);
+      applyLabelOverrides(UNPRICED);
       redrawEverything();
     } else {
       renderMeta(ITEMS, CLOSED);
@@ -942,6 +954,15 @@ function renderClosedPositions() {
       `<td class="${Number.isFinite(ret) ? (ret >= 0 ? 'pos' : 'neg') : ''}">${Number.isFinite(ret) ? fmtPct(ret) : '–'}</td>` +
       `<td class="${d.relPre >= 0 ? 'realized' : 'neg'}">${fmtMoney2(d.relPre)}</td>` +
       `<td class="${Number.isFinite(d.irr) ? (d.irr >= 0 ? 'pos' : 'neg') : ''}">${Number.isFinite(d.irr) ? fmtPct(d.irr) : '–'}</td>`;
+    tr.querySelector('.posname').addEventListener('click', () => openDetail(d));
+    return tr;
+  }), ...UNPRICED.filter(d => d.sold).map(d => {
+    // no prices (price source "manual"): its booked result is shown, but counted nowhere
+    const tr = document.createElement('tr');
+    tr.className = 'unpriced';
+    tr.title = 'No prices (price source "manual") — left out of every figure and total';
+    tr.innerHTML = `<td>${d.depot}</td><td class="src">no prices</td><td class="posname">${d.label}</td>` +
+      `<td>${fmtMoney2(d.invested)}</td><td>–</td><td>${fmtMoney2(d.relPre)}</td><td>–</td>`;
     tr.querySelector('.posname').addEventListener('click', () => openDetail(d));
     return tr;
   }));
@@ -1084,7 +1105,7 @@ function renderWatch() {
 // dialog as the Transactions tab's) and then adds it.
 let WATCH_EDIT = false;
 function fillWatchPicker(watched) {
-  const held = new Set([...ITEMS, ...CLOSED].map(d => d.identifier));
+  const held = new Set([...ITEMS, ...CLOSED, ...UNPRICED].map(d => d.identifier));
   const skip = new Set(watched.map(i => i.id));
   const none = Object.assign(document.createElement('option'), { value: '', textContent: 'Choose instrument…' });
   none.disabled = none.selected = true;
@@ -1231,7 +1252,7 @@ function attachPurTip(all) {
     // money put in *by then* rather than by today — otherwise the value would be historic and the
     // capital current, and Total Gain would count contributions the snapshot never held.
     const end = rangeAt();
-    const cost = netCapital(end ? TRADES.filter(t => t.datetime.slice(0, 10) <= end) : TRADES);
+    const cost = netCapital(end ? CALC_TRADES.filter(t => t.datetime.slice(0, 10) <= end) : CALC_TRADES);
     // Invested only means invested in plain mode; the portfolio's value is what it is either way,
     // so Total Gain survives a mode the middle two rows cannot.
     const plain = MODE !== 'rel' && !rangeFrom();
@@ -1354,11 +1375,13 @@ function redrawEverything() {
 // Picks live vs. as-of totals for the header tiles and the realised bar together, so the two
 // never disagree about which dates they're showing. A start date on its own is enough to take
 // this path: "since March" still needs the whole reconstruction even though the end is today.
-// Map and pie reconstruct the header tiles fully; the positions table deliberately doesn't — its
-// own Current value/Purchase value columns stay live (see renderMeta) — so this checks the two
-// chart views by name rather than through isChartView(), which now also covers the positions tab.
+// Every view the range applies to (isChartView: map, pie, chart, positions) shows the range's tiles,
+// since their labels already follow the range ("Value on <start>", "Gain since …") — live figures
+// under those labels were the live Invested under "Value on <start>". The positions table's own
+// Current value/Purchase value columns still stay live (see renderMeta); only the tiles follow.
+const headerRanged = () => !!(AS_OF || AS_FROM) && isChartView();
 async function refreshHeader() {
-  if ((AS_OF || AS_FROM) && (VIEW === 'map' || VIEW === 'pie')) {
+  if (headerRanged()) {
     const to = AS_OF || TODAY;
     // the start date on its own as well: the range's own snapshot re-bases every position onto
     // its start (what the gain is measured from), which is not what was actually held that day
@@ -3169,7 +3192,136 @@ document.getElementById('detail').addEventListener('click', e => {
 
 /* ---------- views + controls ---------- */
 let SHOW_TOKEN = 0;
-const SEG_BUTTONS = { map: 'btnMap', pie: 'btnPie', positions: 'btnPositions', trades: 'btnTrades',
+/* ---------- the Chart tab ----------
+   Three lines over the range picked, in euros on one axis: the money put in (net, a step line),
+   what the portfolio was worth, and — grey — the same money in the benchmark. The figures are
+   moneySeries' (model); this only draws them and answers the hover with that day's three. */
+const MONEY = { w: 900, h: 520, l: 78, r: 14, t: 12, b: 28 };
+// the one position drawn as a thin line of its own value — fixed until it can be picked
+let CHART_POSITION = 'US78392B1070';
+const MONEY_LINES = [
+  { key: 'cost', label: 'Money put in', cls: 'mc-cost' },
+  { key: 'value', label: 'Portfolio value', cls: 'mc-value' },
+  { key: 'bench', label: () => `Same money in ${BENCH_LABEL}`, cls: 'mc-bench' },
+];
+
+// about `count` round steps across [lo, hi]: 1, 2 or 5 times a power of ten
+function niceTicks(lo, hi, count = 6) {
+  const raw = (hi - lo) / count || 1;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map(m => m * mag).find(s => s >= raw);
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(v);
+  return out;
+}
+
+// date ticks on round boundaries — years, quarters, months or weeks, the finest that leaves ≤ 10
+function dateTicks(from, to) {
+  const t0 = Date.parse(from), t1 = Date.parse(to);
+  const steps = [[0, 1, 'week'], [1, 0, 'month'], [3, 0, 'quarter'], [12, 0, 'year'], [24, 0, '2y'], [60, 0, '5y']];
+  for (const [months, weeks] of steps) {
+    const ticks = [];
+    const d = new Date(from + 'T00:00:00Z');
+    if (weeks) d.setUTCDate(d.getUTCDate() + (8 - d.getUTCDay()) % 7);        // next Monday
+    else { d.setUTCDate(1); d.setUTCMonth(Math.ceil(d.getUTCMonth() / months) * months);
+           if (Date.parse(d.toISOString()) < t0) d.setUTCMonth(d.getUTCMonth() + months); }
+    for (; d.getTime() <= t1; weeks ? d.setUTCDate(d.getUTCDate() + 7) : d.setUTCMonth(d.getUTCMonth() + months))
+      if (d.getTime() >= t0) ticks.push(d.toISOString().slice(0, 10));
+    if (ticks.length <= 10) return { ticks, months };
+  }
+  return { ticks: [], months: 12 };
+}
+
+function renderMoneyChart({ rows, benchEmptied, failed = [], position = null }) {
+  const svg = document.getElementById('moneySvg');
+  const tip = document.getElementById('moneyTip');
+  const note = document.getElementById('moneyNote');
+  const label = l => typeof l.label === 'function' ? l.label() : l.label;
+  const posVals = position ? position.values : [];
+  rows.forEach((row, i) => { row.pos = posVals[i]; });
+  const showPos = posVals.some(Number.isFinite);
+  document.getElementById('moneyLegend').innerHTML = MONEY_LINES.map(l =>
+    `<span class="mcitem"><i class="${l.cls}"></i>${label(l)}</span>`).join('') +
+    (showPos ? `<span class="mcitem"><i class="mc-pos"></i>${position.label}</span>` : '');
+  const notes = [
+    failed.length ? `Prices could not be loaded for ${failed.join(', ')} — left out of the value; switch tabs or reload to try again.` : '',
+    benchEmptied ? `A sale took out more than the ${BENCH_LABEL} position was worth then; it stays at zero from there.` : '',
+  ].filter(Boolean);
+  note.hidden = !notes.length;
+  note.textContent = notes.join(' ');
+  if (rows.length < 2) {
+    svg.innerHTML = `<text x="${MONEY.w / 2}" y="${MONEY.h / 2}" text-anchor="middle" class="mc-axis">Nothing held in this range</text>`;
+    svg.onpointermove = svg.onpointerleave = null;
+    return;
+  }
+
+  const { w, h, l, r, t, b } = MONEY;
+  const t0 = Date.parse(rows[0].date), t1 = Date.parse(rows[rows.length - 1].date);
+  const vals = rows.flatMap(x => [x.cost, x.value, x.bench, x.pos]).filter(Number.isFinite);
+  let lo = Math.min(0, ...vals), hi = Math.max(...vals);
+  if (hi === lo) hi = lo + 1;
+  const yt = niceTicks(lo, hi);
+  lo = Math.min(lo, yt[0]); hi = Math.max(hi, yt[yt.length - 1]);
+  const x = d => l + (Date.parse(d) - t0) / Math.max(1, t1 - t0) * (w - l - r);
+  const y = v => t + (hi - v) / (hi - lo) * (h - t - b);
+
+  const line = (key, step) => {
+    let d = '', prevY = null;
+    rows.forEach(row => {
+      const v = row[key];
+      if (!Number.isFinite(v)) { prevY = null; return; }
+      const X = x(row.date).toFixed(1), Y = y(v).toFixed(1);
+      if (prevY === null) d += `M${X} ${Y}`;
+      else d += step ? ` H${X} V${Y}` : ` L${X} ${Y}`;
+      prevY = Y;
+    });
+    return d;
+  };
+  const { ticks: xt, months } = dateTicks(rows[0].date, rows[rows.length - 1].date);
+  const xLabel = d => months >= 12 ? d.slice(0, 4)
+    : months ? `${d.slice(5, 7)}/${d.slice(2, 4)}` : `${d.slice(8, 10)}.${d.slice(5, 7)}.`;
+
+  svg.innerHTML =
+    yt.map(v => `<line class="mc-grid${v === 0 ? ' zero' : ''}" x1="${l}" x2="${w - r}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>` +
+      `<text class="mc-axis" x="${l - 8}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${fmtMoney(v)}</text>`).join('') +
+    xt.map(d => `<line class="mc-grid" x1="${x(d).toFixed(1)}" x2="${x(d).toFixed(1)}" y1="${t}" y2="${h - b}"/>` +
+      `<text class="mc-axis" x="${x(d).toFixed(1)}" y="${h - b + 18}" text-anchor="middle">${xLabel(d)}</text>`).join('') +
+    `<path class="mc-bench" d="${line('bench')}"/>` +
+    `<path class="mc-cost" d="${line('cost', true)}"/>` +
+    `<path class="mc-value" d="${line('value')}"/>` +
+    (showPos ? `<path class="mc-pos" d="${line('pos')}"/>` : '') +
+    `<line class="mc-cursor" id="moneyCursor" y1="${t}" y2="${h - b}" visibility="hidden"/>`;
+
+  // hover: the nearest day's three figures, and a vertical line on it
+  const cursor = svg.querySelector('#moneyCursor');
+  const wrapEl = svg.closest('.chartwrap');
+  svg.onpointermove = e => {
+    const box = svg.getBoundingClientRect();
+    const vx = (e.clientX - box.left) / box.width * w;
+    const at = t0 + (vx - l) / (w - l - r) * (t1 - t0);
+    let i = rows.findIndex(row => Date.parse(row.date) >= at);
+    if (i < 0) i = rows.length - 1;
+    if (i > 0 && at - Date.parse(rows[i - 1].date) < Date.parse(rows[i].date) - at) i--;
+    const row = rows[i];
+    cursor.setAttribute('x1', x(row.date)); cursor.setAttribute('x2', x(row.date));
+    cursor.setAttribute('visibility', 'visible');
+    const gain = row.value - row.cost;
+    tip.innerHTML = `<div class="t">${deDate(row.date)}</div>` +
+      tipRow('Portfolio value', fmtMoney2(row.value)) +
+      tipRow('Money put in', fmtMoney2(row.cost)) +
+      tipRow('Gain', fmtMoney2(gain), posNeg(gain)) +
+      (Number.isFinite(row.bench)
+        ? tipRow(`Same money in ${BENCH_LABEL}`, fmtMoney2(row.bench)) +
+          tipRow(`vs. ${BENCH_LABEL}`, fmtMoney2(row.value - row.bench), posNeg(row.value - row.bench))
+        : '') +
+      (Number.isFinite(row.pos) ? tipRow(position.label, fmtMoney2(row.pos)) : '');
+    tip.classList.add('on');
+    placeTip(tip, wrapEl, e);
+  };
+  svg.onpointerleave = () => { tip.classList.remove('on'); cursor.setAttribute('visibility', 'hidden'); };
+}
+
+const SEG_BUTTONS = { map: 'btnMap', pie: 'btnPie', chart: 'btnChart', positions: 'btnPositions', trades: 'btnTrades',
                       watch: 'btnWatch', config: 'btnConfig' };
 async function show(view) {
   VIEW = view;
@@ -3183,8 +3335,10 @@ async function show(view) {
   // the positions table also has a use for the range picker (see renderMeta) even though it isn't
   // a "chart" — chartBody (the map/pie svg) stays gated to isChart alone, only the range controls
   // themselves widen to cover it too
-  const rangeUsable = isChart || view === 'positions';
+  const rangeUsable = isChart || view === 'chart' || view === 'positions';
   document.getElementById('chartBody').hidden = !isChart;
+  document.getElementById('moneyChart').hidden = view !== 'chart';
+  document.getElementById('moneyTip').classList.remove('on');
   document.getElementById('keyPie').hidden = view !== 'pie';
   document.getElementById('keyMap').hidden = view !== 'map';
   // greyed, not hidden: the bar keeps its layout across views, and the range picked stays in sight
@@ -3214,6 +3368,15 @@ async function show(view) {
       renderTrades();
     } else if (view === 'watch') {
       renderWatch();
+    } else if (view === 'chart') {
+      const to = AS_OF || TODAY;
+      const data = await moneySeries(AS_FROM, to, AS_OF ? null : ITEMS.reduce((t, d) => t + d.cur, 0));
+      const pos = [...ITEMS, ...CLOSED].find(d => d.identifier === CHART_POSITION);
+      data.position = pos
+        ? { label: pos.label || pos.name, values: await positionValues(pos, data.rows.map(r => r.date)) }
+        : null;
+      if (renderToken !== SHOW_TOKEN) return;
+      renderMoneyChart(data);
     } else if (view === 'positions') {
       // most of the table's own numbers are always live (see renderMeta) — only Start value and
       // what it feeds (Unrealised, Return) reconstruct, and only need computeAsOf's own `pur` —
@@ -3273,6 +3436,7 @@ document.getElementById('relMode').addEventListener('change', e => {
 });
 document.getElementById('btnPie').addEventListener('click', () => show('pie'));
 document.getElementById('btnMap').addEventListener('click', () => show('map'));
+document.getElementById('btnChart').addEventListener('click', () => show('chart'));
 document.getElementById('btnPositions').addEventListener('click', () => show('positions'));
 document.getElementById('btnTrades').addEventListener('click', () => show('trades'));
 document.getElementById('btnWatch').addEventListener('click', () => show('watch'));
@@ -3566,6 +3730,7 @@ function load(...texts) {
   // them rather than whatever the registry itself says
   applyLabelOverrides(ITEMS);
   applyLabelOverrides(CLOSED);
+  applyLabelOverrides(UNPRICED);
   // headers are static markup, so this is wired once rather than after every render
   ['tbl', 'tblClosedPositions', 'tblTrades', 'tblWatch'].forEach(makeSortable);
   // the settings only ever change one thing a browser has no other way to pick up early: the date

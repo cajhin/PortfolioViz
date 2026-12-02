@@ -147,6 +147,7 @@
           <div class="seg" role="group" aria-label="Chart type">
             <button type="button" id="btnMap" class="on" aria-pressed="true">Map</button>
             <button type="button" id="btnPie" aria-pressed="false">Pie</button>
+            <button type="button" id="btnChart" aria-pressed="false">Chart</button>
             <button type="button" id="btnPositions" aria-pressed="false">Positions</button>
             <button type="button" id="btnTrades" aria-pressed="false">Transactions</button>
             <button type="button" id="btnWatch" aria-pressed="false">Watch</button>
@@ -192,6 +193,14 @@
         to solve falls back to a plain CAGR from its first activity date instead. Hover a tile for the
         exact figures.
       </div>
+      </div>
+      <!-- the Chart tab: money put in, the portfolio's value, and the same money in the benchmark,
+           over the range picked (renderMoneyChart) — outside chartBody, which is Map/Pie only -->
+      <div id="moneyChart" hidden>
+        <div class="mclegend" id="moneyLegend"></div>
+        <svg id="moneySvg" viewBox="0 0 900 520" role="img" aria-label="Money put in, portfolio value and benchmark over time"></svg>
+        <div class="asofnote" id="moneyNote" hidden></div>
+        <div class="tip" id="moneyTip"></div>
       </div>
     </div>
 

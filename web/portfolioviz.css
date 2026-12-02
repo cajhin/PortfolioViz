@@ -314,6 +314,8 @@
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px; flex: none; }
   .tablescroll { overflow-x: auto; }
   td.src { color: var(--text-muted); font-size: 0.78rem; white-space: nowrap; }
+  /* a position with no prices (UNPRICED): listed, in no figure */
+  tr.unpriced td { color: var(--text-muted); }
   td.src a { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; }
   td.src a:hover { color: var(--text-primary); text-decoration-style: solid; }
   td.isin { color: var(--text-muted); font-size: 0.78rem; white-space: nowrap; }
@@ -360,6 +362,24 @@
   /* trades inside the window. The stroke is the tooltip's own background, so two dots landing
      close together still read as two — the same trick the detail chart's .dtmark uses. */
   .tip .sparkmark { stroke: var(--surface-1); stroke-width: 1.1; }
+  /* the Chart tab (renderMoneyChart): money put in, portfolio value, the same money in the index */
+  #moneySvg { display: block; width: 100%; height: auto; margin-top: 6px; }
+  #moneySvg path { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+  .mc-value { stroke: var(--series-1); stroke-width: 2; }
+  .mc-cost { stroke: var(--series-3); stroke-width: 1.6; }
+  .mc-bench { stroke: var(--flat); stroke-width: 1.6; }
+  .mc-pos { stroke: var(--series-4); stroke-width: 1; }
+  .mc-grid { stroke: var(--border); stroke-width: 1; }
+  .mc-grid.zero { stroke: var(--text-muted); }
+  .mc-cursor { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; }
+  .mc-axis { fill: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .mclegend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 0.82rem; color: var(--text-secondary); margin-top: 10px; }
+  .mcitem { display: inline-flex; align-items: center; gap: 6px; }
+  .mcitem i { display: inline-block; width: 18px; height: 0; border-top: 2px solid; }
+  .mcitem i.mc-value { border-color: var(--series-1); }
+  .mcitem i.mc-cost { border-color: var(--series-3); }
+  .mcitem i.mc-bench { border-color: var(--flat); }
+  .mcitem i.mc-pos { border-color: var(--series-4); border-top-width: 1px; }
   .tip .sparkmark.buy { fill: var(--realized); }
   .tip .sparkmark.sell { fill: var(--loss); }
   .tip .sparkmark.both { fill: var(--text-secondary); }

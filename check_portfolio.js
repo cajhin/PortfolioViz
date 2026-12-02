@@ -52,6 +52,7 @@ const src = SCRIPTS.map(f => fs.readFileSync(path.join(WEB, f), 'utf8')).join('\
   items: () => ITEMS, closed: () => CLOSED, depots: () => DEPOTS, cash: () => CASH,
   totals, computeAsOf, computeAsOfRealized, openDetail, detail: () => DETAIL,
   renderPie, renderMap, renderClosed, renderMeta, renderTrades, renderWatch, renderHeaderTotals,
+  moneySeries, renderMoneyChart, positionValues,
   setMode: m => { MODE = m; applyMode(ITEMS); applyMode(CLOSED); },
   setShowMoney: v => { SHOW_MONEY = v; TRADES_DRAWN_FOR = null; WATCH_DRAWN_FOR = null; },
   // the range pick lives in three globals at once — the two dates and the view they only apply
@@ -279,6 +280,25 @@ function hoverAll(nodes, rows, tag, out) {
         tips,
       };
       h.setRange(null, null);
+    }
+
+    // the Chart tab: money put in, value, and the same money in the benchmark — whole history and
+    // one range — plus the hover's text at a few points across the chart. MODE doesn't touch it.
+    if (mode === 'abs') {
+      const money = {};
+      for (const [from, day, live] of [[null, '2026-08-22', null], RANGES[0]]) {
+        const m = await h.moneySeries(from, day, live);
+        const pick = m.rows.filter((_, i, a) => i === 0 || i === a.length - 1 || i % 250 === 0);
+        h.renderMoneyChart(m);
+        const svg = byId('moneySvg'), tip = byId('moneyTip'), hover = [];
+        for (const cx of [100, 450, 880]) { tip.innerHTML = ''; if (svg.onpointermove) svg.onpointermove({ clientX: cx, clientY: 200 }); hover.push(tip.innerHTML); }
+        money[`${from || 'all'}..${day}`] = {
+          n: m.rows.length, benchEmptied: m.benchEmptied,
+          rows: pick.map(x => [x.date, r(x.cost), r(x.value), r(x.bench)]),
+          hover,
+        };
+      }
+      out['money chart'] = money;
     }
 
     // the modal price chart: its own code path, and the only one that reads a position's
