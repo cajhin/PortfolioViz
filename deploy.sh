@@ -48,7 +48,7 @@ fi
 
 command -v rsync >/dev/null 2>&1 || { echo "deploy: rsync not found" >&2; exit 1; }
 manifest=$(mktemp)
-trap 'rm -f "$manifest"' EXIT
+trap 'rm -f "$manifest" "$manifest.db"' EXIT
 git ls-files -z > "$manifest"
 [ -s "$manifest" ] || { echo "deploy: no tracked files found" >&2; exit 1; }
 
@@ -78,14 +78,19 @@ done
 [ -n "${bkdir:-}" ] || { echo "deploy: no backup share mounted — stopping" >&2; exit 1; }
 mkdir -p "$bkdir"
 backup="$bkdir/portfolio-$(date +%Y%m%d-%H%M%S)-predeploy.db"
+# checked on local disk: the backup folder is a share as well, where SQLite can't open it either
+local_copy="$manifest.db"
+good=0
 for try in 1 2 3; do
-    cp "$target/data/portfolio.db" "$backup"
-    ok=$(python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("pragma integrity_check").fetchone()[0])' "$backup" 2>&1) || true
-    [ "$ok" = ok ] && break
+    cp "$target/data/portfolio.db" "$local_copy"
+    ok=$(python3 -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("pragma integrity_check").fetchone()[0])' "$local_copy" 2>&1) || true
+    [ "$ok" = ok ] && { good=1; break; }
     echo "backup copy $try failed its check ($ok) — copying again" >&2
-    rm -f "$backup"; sleep 2
+    sleep 2
 done
-[ -s "$backup" ] || { echo "deploy: no good production backup made — stopping" >&2; exit 1; }
+[ "$good" = 1 ] || { echo "deploy: no good production backup made — stopping" >&2; exit 1; }
+cp "$local_copy" "$backup"
+cmp -s "$local_copy" "$backup" || { echo "deploy: backup did not reach $bkdir intact — stopping" >&2; exit 1; }
 printf 'Production backup: %s\n' "$backup"
 
 printf 'Copying Git-tracked working files to %s\n' "$target"
