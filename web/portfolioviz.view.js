@@ -1685,6 +1685,7 @@ function sectorNetArea(sr, members) {
   return layTiles(sr, members).reduce((t, x) => t + tileArea(x), 0);
 }
 const LOGO_H = 12, LOGO_MAX_W = 44;     // a map tile's logo badge, viewBox units at mapScale 1
+const LOGO_MIN_SCALE = 0.4;             // how far a badge may shrink to fit before it is left out
 const layTiles = (inner, members) =>
   squarifyNet(members.map(d => ({ value: d.cur, item: d })), inner, tileToll);
 
@@ -1824,7 +1825,7 @@ function renderMap(items, asOf) {
         g.appendChild(addNode(nodes, d, band));
       }
 
-      const share = barShare(d);            // also decides the label's headroom, further down
+      const share = barShare(d);
       if (share > 0 && h > 4) {
         const bh = Math.max(1.5, h * share);
         const bar = el('rect', {
@@ -1847,8 +1848,7 @@ function renderMap(items, asOf) {
       let lblTop = Infinity, lblHalf = 0;
       const cx = t.x + w / 2;
       if (w > 4 && h > 7) {
-        const free = h * (1 - share);                       // headroom above the bar
-        const cy = t.y + (free > 26 ? free / 2 : h / 2);
+        const cy = t.y + h / 2;      // centred on the whole tile, whatever the gain bar covers
         // 4.9 viewBox units/char is calibrated at mapScale 1; the label's own font-size is
         // compensated to stay a constant physical size regardless of mapScale (see .maplbl), so a
         // shrunk as-of map fits fewer characters per viewBox unit of tile width, not the same
@@ -1889,12 +1889,20 @@ function renderMap(items, asOf) {
         const c = LOGO_CROP.get(seriesKey(d)) || { x0: 0, y0: 0, x1: 1, y1: 1 };
         const aspect = logo.aspect * (c.x1 - c.x0) / (c.y1 - c.y0);
         const lw0 = Math.min(LOGO_H * aspect, LOGO_MAX_W);
-        const lw = lw0 * nudge, lh = lw0 / aspect * nudge, pad = 1.5 * nudge, inset = 2.5 * nudge;
-        const bx = t.x + w - inset - lw - 2 * pad, by = t.y + inset, bh = lh + 2 * pad;
-        const fits = bx >= t.x + inset && by + bh <= t.y + h - inset;
-        const clearOfName = by + bh + nudge <= lblTop || bx >= cx + lblHalf + nudge;
-        const clearOfSector = i > 0 || bx >= t.x + (4 + 2.7 * sr.item.length) * nudge;
-        if (fits && clearOfName && clearOfSector) {
+        const pad = 1.5 * nudge, inset = 2.5 * nudge;
+        // full size if it fits and stays clear, else shrunk in steps down to LOGO_MIN_SCALE
+        const place = k => {
+          const lw = k * lw0 * nudge, lh = k * lw0 / aspect * nudge;
+          const bx = t.x + w - inset - lw - 2 * pad, by = t.y + inset, bh = lh + 2 * pad;
+          const fits = bx >= t.x + inset && by + bh <= t.y + h - inset;
+          const clearOfName = by + bh + nudge <= lblTop || bx >= cx + lblHalf + nudge;
+          const clearOfSector = i > 0 || bx >= t.x + (4 + 2.7 * sr.item.length) * nudge;
+          return fits && clearOfName && clearOfSector ? { lw, lh, bx, by } : null;
+        };
+        let spot = null;
+        for (let k = 1; !spot && k >= LOGO_MIN_SCALE - 1e-9; k -= 0.05) spot = place(k);
+        if (spot) {
+          const { lw, lh, bx, by } = spot;
           g.appendChild(addNode(nodes, d, el('rect', {
             x: bx, y: by, width: lw + 2 * pad, height: lh + 2 * pad, rx: 1.5 * nudge,
             class: 'maplogobg', 'pointer-events': 'none',
