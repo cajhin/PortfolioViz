@@ -31,6 +31,12 @@ Two things Parqet does not have, done here the closest equivalent way:
   cash               deposits, transfers, interest: no activity, as for Parqet (see build()) —
                      but every booking's cash effect goes to the portfolio's cash (see cash_rows)
 
+A trade exported before Trade Republic has settled it has its shares and price but no amount, fee
+or tax. Such a row is completed on import — amount = shares × price, fee TR_FEE (TR's own, per
+trade) — and marked `estimated` in the ledger; a later export holding the same transaction with
+its amount then replaces it, where any other row already imported is skipped. Editing the row on
+the page (manual_tx.py) drops the mark: what the user entered stands.
+
 Realised gains are FIFO, gross and net. Net subtracts the sale's own tax and fee *and* the buy
 fees of the lots it retires — that is how Parqet's realizedGainsNet comes out. Checked against
 Parqet's import of the same depot: every trade agrees, and every position to within a euro,
@@ -106,25 +112,54 @@ def read_csv(path):
 
 # ---------- the ledger: every TR row ever imported, deduplicated by transaction_id ----------
 
+TR_FEE = 1.0                                # TR's fee per trade, assumed while a trade is unsettled
+
+
+def estimate(r):
+    """A buy or sale exported before it settled (shares and price, no amount), completed as TR will
+    book it — amount = shares × price, fee TR_FEE, signed as TR signs them — and marked `estimated`.
+    Any other row as it is."""
+    if r["type"] not in ("BUY", "SELL") or r["amount"].strip() or not (num(r["shares"]) and num(r["price"])):
+        return r
+    gross = abs(num(r["shares"])) * num(r["price"])
+    return {**r, "amount": fmt(-gross if r["type"] == "BUY" else gross, 2), "fee": fmt(-TR_FEE, 2),
+            "tax": r["tax"] or "0", "estimated": "1"}
+
+
 def merge_into_ledger(portfolio, files, verified=True):
     """Each export's rows not imported before, into the portfolio's ledger (origin 'tr') — through
-    the API (--api), unverified until their user accepts them."""
+    the API (--api), unverified until their user accepts them. A row imported `estimated` (see
+    estimate) is replaced by an export's settled one."""
     seen = {r["transaction_id"] for r in db.rows("SELECT transaction_id FROM ledger WHERE portfolio = ?", (portfolio,))}
+    pending = {r["transaction_id"] for r in db.rows(
+        "SELECT transaction_id FROM ledger WHERE portfolio = ? AND origin = 'tr' "
+        "AND json_extract(data, '$.estimated') = '1'", (portfolio,))}
     rows = []
     for f in files:
         new = read_csv(f)
         missing = REQUIRED - set(new[0].keys() if new else REQUIRED)
         if missing:
             sys.exit(f"{f}: not a Trade Republic transaction export — missing {sorted(missing)}")
-        added = 0
+        added = settled = guessed = 0
         for r in new:
             tid = r["transaction_id"]
+            if tid in pending and r["amount"].strip():
+                pending.discard(tid)
+                db.update_ledger_row(portfolio, tid, r)
+                settled += 1
+                continue
             if not tid or tid in seen:
                 continue
             seen.add(tid)
+            r = estimate(r)
+            guessed += "estimated" in r
             rows.append(r)
             added += 1
-        print(f"{os.path.basename(f)}: {len(new)} rows — {added} new, {len(new) - added} already imported")
+        print(f"{os.path.basename(f)}: {len(new)} rows — {added} new, "
+              f"{len(new) - added - settled} already imported"
+              + (f", {settled} settled since (estimate replaced)" if settled else "")
+              + (f"; {guessed} not yet settled — amount = shares × price, fee {TR_FEE:g} € assumed"
+                 if guessed else ""))
     rows.sort(key=lambda r: (r["datetime"], r["transaction_id"]))
     db.add_ledger_rows(portfolio, "tr", rows, verified=verified)
 

@@ -206,8 +206,10 @@ def edit(portfolio, tid, day, kind, shares, price, fee, depot=None, tax=0):
     row, inst = make_row(rest, day, old["symbol"], kind, shares, price, fee, tid=tid, tax=tax,
                          keep_at=old["datetime"] if old["date"] == day else None)
     to = checked_depot(depot) if depot else depot_of(old)
-    new = {**old, **{k: row[k] for k in ("datetime", "date", "type", "shares", "price", "amount",
-                                         "fee", "tax")}, "depot": to}
+    # an edit is what the user says it was: an estimated row (import_tr.estimate) is one no more
+    new = {**{k: v for k, v in old.items() if k != "estimated"},
+           **{k: row[k] for k in ("datetime", "date", "type", "shares", "price", "amount", "fee", "tax")},
+           "depot": to}
     for d in {depot_of(old), to}:
         never_short(rest + [new], old["symbol"], d)
     db.update_ledger_row(portfolio, tid, new)
