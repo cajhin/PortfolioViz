@@ -632,6 +632,9 @@
   td.txver { color: var(--text-muted); }
   td.txver.new { color: var(--series-3); font-weight: 600; }
   tr.unverified td { background: color-mix(in srgb, var(--series-3) 10%, transparent); }
+  /* a deleted imported row, listed by "Show deleted": struck through, faded, counted in nothing */
+  tr.deleted td { color: var(--text-muted); text-decoration: line-through; opacity: 0.75; }
+  tr.deleted td.txdel { text-decoration: none; }
   /* the add row at the list's foot: compact fields, sized to sit in the columns above */
   #txAddRow td { border-top: 2px solid var(--border); border-bottom: none; padding: 7px 4px; }
   #txAddRow input { font: inherit; font-size: 0.82rem; color: var(--text-primary); background: transparent;

@@ -388,6 +388,12 @@
           <button type="button" id="csvExport" class="dt-addsel">Copy all transactions</button>
           <span class="muted" id="csvExportMsg"></span>
         </div>
+        <!-- imported rows deleted on the page stay in the ledger, so a re-import skips them
+             (api/deleted): listed here, struck through, counted in nothing -->
+        <div class="configrow">
+          <label><input type="checkbox" id="txShowDeleted" autocomplete="off"> Show deleted</label>
+          <span class="muted" id="txDeletedMsg"></span>
+        </div>
       </div>
     </div>
 

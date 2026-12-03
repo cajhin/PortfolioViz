@@ -89,7 +89,8 @@ WEB = os.path.join(ROOT, "web")                  # the static half: the page and
 # POST /manual-tx?portfolio=ID {date, depot, isin, type, shares, price, fee} — the Config tab's
 # "Add transaction", for building a virtual demo portfolio by hand (depot "Manual" if none named);
 # with &edit=ID, rewrites that row, whatever its origin (same body plus tax, instrument ignored);
-# with &delete=ID, removes one. A body of {date, depot, type: deposit|withdrawal|interest, amount}
+# with &delete=ID, removes one; &restore=ID counts a deleted imported row again, &purge=ID removes
+# it from the ledger for good (a re-import then brings it in anew). A body of {date, depot, type: deposit|withdrawal|interest, amount}
 # books cash instead. Both run manual_tx.py, which validates, writes the ledger and rebuilds the
 # portfolio.
 # Normal portfolios only, like the import.
@@ -194,7 +195,7 @@ def script_env():
 # every POST from a browser must come from this page's own origin as well.
 USER_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 COOKIE = "pv_session"
-PORTFOLIO_ROUTES = ("/api/portfolio", "/api/positions", "/api/activities", "/api/cash")
+PORTFOLIO_ROUTES = ("/api/portfolio", "/api/positions", "/api/activities", "/api/cash", "/api/deleted")
 # All this server ever serves as a file, matched exactly: a new file in web/ must be added here.
 PAGE_FILES = frozenset(("/login.html", "/portfolioviz.html", "/portfolioviz.css",
                         "/portfolioviz.model.js", "/portfolioviz.view.js"))
@@ -611,8 +612,11 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
             return
         delete = (query.get("delete") or [""])[0]
         edit = (query.get("edit") or [""])[0]
+        again = [(k, query[k][0]) for k in ("restore", "purge") if query.get(k, [""])[0]]
         if delete:
             args = ["delete", delete]
+        elif again:
+            args = list(again[0])
         else:
             try:
                 tx = json.loads(data or b"{}")

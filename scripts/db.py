@@ -633,6 +633,29 @@ def update_ledger_row(pid, tid, row):
                   (row["datetime"], json.dumps(row, ensure_ascii=False), pid, tid))
 
 
+def deleted_ledger(pid):
+    """The imported rows deleted on the page, oldest first."""
+    return [json.loads(r[0]) for r in conn().execute(
+        "SELECT data FROM ledger WHERE portfolio = ? AND deleted ORDER BY datetime, rowid", (pid,))]
+
+
+def restore_deleted(pid, tid):
+    """A deleted imported row counted again. The row's data, or None if no such deleted row."""
+    with tx() as c:
+        r = c.execute("SELECT data FROM ledger WHERE portfolio = ? AND transaction_id = ? AND deleted",
+                      (pid, tid)).fetchone()
+        if r:
+            c.execute("UPDATE ledger SET deleted = 0 WHERE portfolio = ? AND transaction_id = ?", (pid, tid))
+        return json.loads(r[0]) if r else None
+
+
+def purge_deleted(pid, tid):
+    """A deleted imported row removed for good — a re-import then brings the export's row in anew."""
+    with tx() as c:
+        return c.execute("DELETE FROM ledger WHERE portfolio = ? AND transaction_id = ? AND deleted",
+                         (pid, tid)).rowcount
+
+
 def mark_deleted(pid, tid):
     """An imported row deleted on the page: kept, so a re-import still knows it, but left out."""
     with tx() as c:

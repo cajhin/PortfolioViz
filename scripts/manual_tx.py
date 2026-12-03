@@ -5,6 +5,8 @@ delete any of its transactions, imported ones included.
     python3 scripts/manual_tx.py <portfolio> add <YYYY-MM-DD> <id> buy|sell|dividend <shares> <price> [<fee>] [--tax T] [--depot D]
     python3 scripts/manual_tx.py <portfolio> edit <transaction_id> <YYYY-MM-DD> buy|sell|dividend <shares> <price> [<fee>] [--tax T] [--depot D]
     python3 scripts/manual_tx.py <portfolio> delete <transaction_id>
+    python3 scripts/manual_tx.py <portfolio> restore <transaction_id>    # a deleted imported row, counted again
+    python3 scripts/manual_tx.py <portfolio> purge <transaction_id>      # a deleted imported row, removed for good
     python3 scripts/manual_tx.py <portfolio> cash <YYYY-MM-DD> deposit|withdrawal|interest <amount> [--depot D]
     python3 scripts/manual_tx.py <portfolio> edit-cash <transaction_id> <YYYY-MM-DD> deposit|withdrawal|interest <amount> [--depot D]
     --api: through the API (server.py, for a token) — a new row's id is api-…, not manual-…, and
@@ -246,6 +248,29 @@ def delete(portfolio, tid):
     sys.exit(f"no transaction {tid!r} in this portfolio")
 
 
+def restore(portfolio, tid):
+    """A deleted imported row back in — unless that leaves a holding short (a sale restored with
+    its buy still deleted). Not through the API: deleting and restoring are the user's own calls."""
+    if VIA_API:
+        sys.exit("restoring a deleted transaction is its user's to do, on the page")
+    row = db.restore_deleted(portfolio, tid)
+    if row is None:
+        sys.exit(f"no deleted transaction {tid!r} in this portfolio")
+    if row.get("symbol"):
+        never_short(active_ledger(portfolio), row["symbol"], depot_of(row))
+    print(f"restored {tid}")
+
+
+def purge(portfolio, tid):
+    """A deleted imported row removed from the ledger for good: a later import of an export holding
+    it brings it in anew, as a new row. Not through the API, like restore."""
+    if VIA_API:
+        sys.exit("purging a deleted transaction is its user's to do, on the page")
+    if not db.purge_deleted(portfolio, tid):
+        sys.exit(f"no deleted transaction {tid!r} in this portfolio")
+    print(f"purged {tid}")
+
+
 def main():
     global VIA_API
     args, opts = sys.argv[1:], {}
@@ -260,7 +285,8 @@ def main():
             opts[opt[2:]] = args[i + 1]
             del args[i:i + 2]
     commands = {("add", 7): add, ("add", 8): add, ("edit", 7): edit, ("edit", 8): edit,
-                ("cash", 5): cash, ("edit-cash", 6): edit_cash, ("delete", 3): delete}
+                ("cash", 5): cash, ("edit-cash", 6): edit_cash, ("delete", 3): delete,
+                ("restore", 3): restore, ("purge", 3): purge}
     allowed = {add: {"depot", "tax"}, edit: {"depot", "tax"}, cash: {"depot"}, edit_cash: {"depot"}}
     fn = commands.get((args[1], len(args))) if len(args) >= 2 else None
     if not fn or not set(opts) <= allowed.get(fn, set()):

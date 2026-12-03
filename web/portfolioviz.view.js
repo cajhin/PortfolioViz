@@ -1058,15 +1058,33 @@ function nowCell(t) {
 // MODE toggle have nothing to keep in sync here, and the table is drawn once. "Show €" is the
 // one exception: it decides whether the amounts are masked, so it is what the guard tracks.
 let TRADES_DRAWN_FOR = null;
+// "Show deleted": the imported rows deleted on the page (api/deleted), fetched each time the box
+// is ticked or the list redrawn with it ticked — listed, struck through, never counted
+let DELETED_TX = [];
+async function loadDeletedTx() {
+  const box = document.getElementById('txShowDeleted'), msg = document.getElementById('txDeletedMsg');
+  DELETED_TX = [];
+  msg.textContent = '';
+  if (box.checked) {
+    const text = await get(`api/deleted?portfolio=${encodeURIComponent(PORTFOLIO)}`);
+    DELETED_TX = text ? parseCSV(text) : [];
+    msg.textContent = text ? `${DELETED_TX.length} deleted` : 'could not load the deleted rows';
+  }
+  TRADES_DRAWN_FOR = null;
+  if (VIEW === 'trades') renderTrades();
+}
+document.getElementById('txShowDeleted').addEventListener('change', loadDeletedTx);
 function renderTrades() {
-  if (TRADES_DRAWN_FOR === SHOW_MONEY) return;
-  TRADES_DRAWN_FOR = SHOW_MONEY;
+  const drawKey = `${SHOW_MONEY}|${DELETED_TX.length}`;
+  if (TRADES_DRAWN_FOR === drawKey) return;
+  TRADES_DRAWN_FOR = drawKey;
   // money in, out and interest are listed among the trades, shaped like an activity row
   const cashRows = CASH.filter(c => CASH_LISTED.has(c.kind)).map(c => ({
     depot: c.depot, name: '', type: c.kind, datetime: c.datetime, shares: '', price: '',
     amount: c.amount, amountNet: c.amount, fee: 0, tax: 0, transactionId: c.transactionId,
     verified: c.verified, cash: true }));
-  const rows = [...TRADES, ...cashRows].sort((a, b) => a.datetime < b.datetime ? 1 : -1);   // newest first
+  const gone = DELETED_TX.map(t => ({ ...t, deleted: true }));
+  const rows = [...TRADES, ...cashRows, ...gone].sort((a, b) => a.datetime < b.datetime ? 1 : -1);   // newest first
   const feesTotal = TRADES.reduce((t, r) => t + num(r.fee), 0);
   document.getElementById('tradesHead').textContent =
     `${TRADES.length} Trades (${fmtMoney(feesTotal)} Fees)` +
@@ -1091,22 +1109,42 @@ function renderTrades() {
     tr.innerHTML =
       `<td>${t.datetime.slice(0, 10)}</td><td>${t.depot}</td>` +
       // the short name the Positions tab uses; the full one (registry or export) on hover
-      (t.cash ? '<td><span class="muted">cash</span></td>'
+      (t.cash || (t.deleted && CASH_LISTED.has(t.type)) ? '<td><span class="muted">cash</span></td>'
               : `<td title="${String(t.name).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">${displayName(t)}</td>`) +
       `<td>${TYPE_LABEL[t.type] || t.type}</td>` +
       `<td>${num(t.shares) ? num(t.shares).toLocaleString('de-DE') : '–'}</td>` +
       `<td>${num(t.price) ? fmtMoney2(num(t.price)) : '–'}</td>` +
-      nowCell(t) +
+      (t.deleted ? '<td>–</td>' : nowCell(t)) +
       `<td class="${cls}">${fmtMoney2(num(t.amount))}</td>` +
       `<td class="${cls}">${fmtMoney2(num(t.amountNet))}</td>` +
       `<td>${num(t.fee) > 0.005 ? fmtMoney2(num(t.fee)) : '–'}</td>` +
       `<td>${num(t.tax) > 0.005 ? fmtMoney2(num(t.tax)) : '–'}</td>`;
+    if (t.deleted) {
+      tr.className = 'deleted';
+      tr.title = 'Deleted — kept so a re-import skips it; counted in nothing';
+    }
     if (deletable) {
       tr.classList.toggle('unverified', isNew(t));
       if (showVer) tr.insertAdjacentHTML('beforeend', isNew(t) ? '<td class="txver new">new</td>' : '<td class="txver">✓</td>');
       const td = document.createElement('td');
       td.className = 'txdel';
-      if (t.transactionId) {
+      if (t.deleted) {
+        // counted again, or removed for good — so a re-import of its export brings it in anew
+        const id = encodeURIComponent(t.transactionId);
+        const btn = (label, act, ask) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'dt-addsel' + (act === 'purge' ? ' txdanger' : '');
+          b.textContent = label;
+          b.addEventListener('click', () => {
+            if (!ask || confirm(ask)) postManualTx(`&${act}=${id}`, null);
+          });
+          return b;
+        };
+        td.append(btn('Restore', 'restore'),
+                  btn('Purge', 'purge', 'Purge this transaction for good? A later import of an export ' +
+                      'that holds it brings it in again, as a new transaction.'));
+      } else if (t.transactionId) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'dt-addsel';
