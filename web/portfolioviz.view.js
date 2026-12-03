@@ -1946,25 +1946,22 @@ function renderMap(items, asOf) {
         const pur = members.reduce((t, x) => t + x.pur, 0);
         const gain = cur - pur;
         const relPre = members.reduce((t, x) => t + (x.relPre ?? 0), 0);
-        // purely informational — the sector's current share counts (the same ones `cur` prices),
-        // priced at the range's start instead of today: "what these holdings, at today's size,
-        // would have cost bought on that date" rather than a cost basis. Skips any member with no
-        // price that far back rather than pretending it contributed 0; see valueAtFrom's own
-        // comment in computeAsOf. Nothing below this row uses it — it feeds no further figure.
-        const withFrom = members.filter(x => Number.isFinite(x.valueAtFrom));
-        const valueAtFrom = withFrom.length ? withFrom.reduce((t, x) => t + x.valueAtFrom, 0) : null;
+        // what the members cost; with a range, their value at its start (pur, the rebased lots —
+        // in vs.-World mode pur is the benchmark's figure instead, so that row is left out) and at
+        // its end (cur); and, when the range ends before today, what the same positions are worth now
+        const paid = members.reduce((t, x) => t + (x.purAbs ?? x.pur), 0);
+        const from = rangeFrom(), to = rangeTo();
+        const live = new Map(ITEMS.map(x => [`${x.depot}|${x.identifier}`, x.cur]));
+        const now = members.reduce((t, x) => t + (live.get(`${x.depot}|${x.identifier}`) || 0), 0);
         tip.innerHTML =
           `<div class="t">${sr.item}</div>` +
           `<div class="pf">${members.length} position${members.length === 1 ? '' : 's'}</div>` +
           tipRow('Share', fmtShare(grandTotal > 0 ? cur / grandTotal : 0)) +
-          (rangeFrom() && valueAtFrom != null
-            ? tipRow(`Price on ${deDate(rangeFrom())}`, fmtMoney2(valueAtFrom)) : '') +
-          // fixed label, not purLabel()'s dynamic "Value on X"/"Same money in…" — this row is
-          // always the sum of each member's own `pur`, whatever that meant for it (real cost, or
-          // range-rebased), so "Purchase value" reads as the one stable name for it rather than
-          // switching wording every time the range picker or vs.-World mode does.
-          tipRow('Purchase value', fmtMoney2(pur)) +
-          tipRow('Current value', fmtMoney2(cur)) +
+          tipRow('Value paid', fmtMoney2(paid)) +
+          (from && MODE !== 'rel' ? tipRow(`Value on ${deDate(from)}`, fmtMoney2(pur)) : '') +
+          (MODE === 'rel' ? tipRow(purLabel(true), fmtMoney2(pur)) : '') +
+          tipRow(`Value on ${deDate(to)}`, fmtMoney2(cur)) +
+          (to !== TODAY ? tipRow('Value now', fmtMoney2(now)) : '') +
           (Math.abs(gain) < 0.005 ? '' :
             tipRow(MODE === 'rel' ? 'Ahead by' : rangeFrom() ? 'Over the range' : 'Unrealised',
                    `${fmtMoney2(gain)} (${fmtPct(pur > 0 ? gain / pur * 100 : 0)})`, posNeg(gain))) +
