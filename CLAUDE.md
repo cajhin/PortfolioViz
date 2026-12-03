@@ -43,6 +43,8 @@ scripts/                every Python script; each finds the repo as its own fold
                             in versions; the CLI of what server.py's /notes serves
   add_instrument.py       registers a new instrument (registry rows + price fetch) — the page's
                             "+ New instrument…"; also looks up Yahoo symbols for an ISIN
+  logos.py                company logos (SVG) per instrument: fetches missing ones from Wikidata,
+                            sets one by hand (file or data: URL), lists them
 data/portfolio.db       ALL the data — gitignored; backed up by hand (`scripts/db.py backup`)
 backup/                 the files the data came from before the database (config.json, registry/,
                           gen_prices/, gen_fx/, private-profiles/) — read by nothing; only
@@ -60,7 +62,7 @@ The database's tables (`scripts/schema.sql`) fall into three groups that differ 
   `csv`, booked in the depot it names, `verified` 0 until accepted on the page, and until then
   deleted all at once by "Delete new transactions") — and `position`/`activity`/`cash` are rebuilt
   from it on every change, each row carrying that `verified` flag.
-- **the registry** (CURATED) — `instrument`, `price_source`, `sector_color`, plus the global
+- **the registry** (CURATED) — `instrument`, `price_source`, `sector_color`, `logo`, plus the global
   `setting`s. Hand- or agent-maintained, never clobbered by an import, not regenerable — losing it
   would cost real work, so back the database up.
 - **the prices** (DERIVED) — `price`, `fx_rate`, `live_price`, and the view `latest_close` (newest
@@ -227,7 +229,8 @@ together. Keep them flat.
 
 **The database.** A new host runs `scripts/sqlite-install.sh` (sqlite3, then the database from
 `schema.sql` + `seed.sql`), then `update_prices.py --from <timelineStart>`. `python3 scripts/db.py
-seed > scripts/seed.sql` refreshes that seed from the current registry and settings. Backups are
+seed > scripts/seed.sql` refreshes that seed from the current registry and settings (logos
+excepted — too big; `scripts/logos.py fetch` gets them again, hand-set ones only the backup keeps). Backups are
 by hand: `python3 scripts/db.py backup` writes a consistent, timestamped copy to the NAS
 (`/Volumes/nas/bkp/portfolioviz` on macOS, `/mnt/data/nas/bkp/portfolioviz` on cube,
 `/mnt/nas/bkp/portfolioviz` on other Linux hosts) — copying the

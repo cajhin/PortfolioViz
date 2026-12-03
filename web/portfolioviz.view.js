@@ -604,6 +604,67 @@ function loadSectorColors(fileText) {
   } catch { /* malformed, or storage inaccessible (private browsing) — fall back to the file */ }
   applySectorColors(fileText);
 }
+// Company logos (scripts/logos.py), a view concern like the sector colours: which instruments have
+// one, and its shape. The SVG itself is fetched by the browser as an image — never inlined, so a
+// script in one never runs — under a URL that changes with it (?v=), so it is cached for good.
+let LOGOS = new Map();                    // instrument id -> { v, aspect }
+function loadLogos(text) {
+  LOGOS = new Map(parseCSV(text || '').map(r => [r.id, { v: r.updated, aspect: num(r.aspect) || 1 }]));
+}
+const logoUrl = (id, l) => `api/logo?id=${encodeURIComponent(id)}&v=${encodeURIComponent(l.v)}`;
+// A logo for a table row: its visible part (LOGO_CROP) at the text's line height, a wide wordmark
+// held to LOGO_ROW_MAX_W and shrunk to fit — the image placed inside a clipping box, sizes in em.
+const LOGO_ROW_H = 1.2, LOGO_ROW_MAX_W = 3.6;
+function logoHtml(d) {
+  const id = seriesKey(d), l = LOGOS.get(id);
+  if (!l) return '';
+  const c = LOGO_CROP.get(id) || { x0: 0, y0: 0, x1: 1, y1: 1 };
+  const aspect = l.aspect * (c.x1 - c.x0) / (c.y1 - c.y0);
+  const w = Math.min(LOGO_ROW_H * aspect, LOGO_ROW_MAX_W), h = w / aspect;
+  const fullH = h / (c.y1 - c.y0), fullW = fullH * l.aspect;
+  const em = v => `${v.toFixed(3)}em`;
+  return `<span class="rowlogo" style="width:${em(w)};height:${em(h)}">` +
+    `<img src="${logoUrl(id, l)}" alt="" loading="lazy" style="width:${em(fullW)};height:${em(fullH)};` +
+    `left:${em(-c.x0 * fullW)};top:${em(-c.y0 * fullH)}"></span>`;
+}
+// Many logos sit inside empty margins of their own canvas. Once, after load, each is drawn to a
+// canvas and its visible part measured — fractions of its width and height — so the map's badge
+// can hug the artwork. Where that fails (no canvas, a browser that will not draw an SVG without a
+// size), the logo just keeps its margins. Same URL as the map's <image>, so it is one download.
+const LOGO_CROP = new Map();              // instrument id -> { x0, y0, x1, y1 }
+function measureLogos() {
+  if (typeof Image === 'undefined') return;
+  const jobs = [...LOGOS].map(([id, l]) => new Promise(done => {
+    const img = new Image();
+    img.onerror = () => done();
+    img.onload = () => {
+      try {
+        const cw = Math.max(1, Math.round(l.aspect >= 1 ? 240 : 240 * l.aspect));
+        const ch = Math.max(1, Math.round(l.aspect >= 1 ? 240 / l.aspect : 240));
+        const cv = document.createElement('canvas');
+        cv.width = cw; cv.height = ch;
+        const ctx = cv.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0, cw, ch);
+        const px = ctx.getImageData(0, 0, cw, ch).data;
+        let x0 = cw, y0 = ch, x1 = -1, y1 = -1;
+        for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+          if (px[(y * cw + x) * 4 + 3] > 12) {
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          }
+        }
+        if (x1 >= x0 && y1 >= y0) LOGO_CROP.set(id, { x0: x0 / cw, y0: y0 / ch, x1: (x1 + 1) / cw, y1: (y1 + 1) / ch });
+      } catch { /* not measurable here: drawn with its margins */ }
+      done();
+    };
+    img.src = logoUrl(id, l);
+  }));
+  Promise.all(jobs).then(() => {
+    if (!LOGO_CROP.size) return;
+    if (VIEW === 'map') show(VIEW);
+    else if (VIEW === 'positions') renderMeta(ITEMS, CLOSED);
+  });
+}
+
 function saveSectorColors() {
   try {
     localStorage.setItem(SECTOR_COLORS_KEY, JSON.stringify(Object.fromEntries(SECTOR_COLOR_OVERRIDE)));
@@ -787,6 +848,7 @@ function markSortHeaders(id, st) {
 function makeSortable(id) {
   const [defLabel, defDir] = DEFAULT_SORTS[id] || [];
   document.querySelectorAll(`#${id} thead th`).forEach((th, i) => {
+    if (th.classList.contains('nosort')) return;     // e.g. the logo column: nothing to sort by
     th.classList.add('sortable');
     if (th.textContent.trim() === defLabel && !SORTS.has(id)) SORTS.set(id, { col: i, dir: defDir });
     th.addEventListener('click', () => {
@@ -840,6 +902,7 @@ function renderMeta(items, closed = []) {
       `<td>${d.depot}</td>` +
       `<td class="src">${sourceTag(d)}</td>` +
       `<td class="isin">${d.identifier}</td>` +
+      `<td class="logocell">${logoHtml(d)}</td>` +
       `<td class="posname dotcell"><span class="dot" style="background:${sectorFill(d)}"></span>` +
       `<span class="poslabel" title="Double-click to rename">${d.label}</span></td>` +
       `<td>${d.shares.toLocaleString('de-DE')}</td>` +
@@ -871,7 +934,7 @@ function renderMeta(items, closed = []) {
     tr.className = 'unpriced';
     tr.title = 'No prices (price source "manual") — left out of every figure and total';
     tr.innerHTML = `<td>${d.depot}</td><td class="src">no prices</td><td class="isin">${d.identifier}</td>` +
-      `<td class="posname">${d.label}</td><td>${d.shares.toLocaleString('de-DE')}</td>` +
+      `<td class="logocell">${logoHtml(d)}</td><td class="posname">${d.label}</td><td>${d.shares.toLocaleString('de-DE')}</td>` +
       `<td>${fmtMoney2(d.purAbs)}</td>` + '<td>–</td>'.repeat(5);
     tr.querySelector('.posname').addEventListener('click', () => openDetail(d));
     trs.push(tr);
@@ -879,7 +942,7 @@ function renderMeta(items, closed = []) {
   const s = totals(items);
   const sGain = s.cur - sumStart;
   const tr = document.createElement('tr'); tr.className = 'sub';
-  tr.innerHTML = `<td colspan="5">Total</td>` +
+  tr.innerHTML = `<td colspan="6">Total</td>` +
     `<td>${fmtMoney2(s.pur)}</td><td>${fmtMoney2(sumStart)}</td><td>${fmtMoney2(s.cur)}</td>` +
     `<td class="${sGain >= 0 ? 'pos' : 'neg'}">${fmtMoney2(sGain)}</td>` +
     `<td class="${sGain >= 0 ? 'pos' : 'neg'}">${sumStart > 0 ? fmtPct(sGain / sumStart * 100) : '–'}</td>` +
@@ -1621,6 +1684,7 @@ function sectorNetArea(sr, members) {
   if (sr.w <= 0 || sr.h <= 0) return 0;
   return layTiles(sr, members).reduce((t, x) => t + tileArea(x), 0);
 }
+const LOGO_H = 12, LOGO_MAX_W = 44;     // a map tile's logo badge, viewBox units at mapScale 1
 const layTiles = (inner, members) =>
   squarifyNet(members.map(d => ({ value: d.cur, item: d })), inner, tileToll);
 
@@ -1779,8 +1843,10 @@ function renderMap(items, asOf) {
         stroke: '#000', 'stroke-width': 0.5 * nudge, 'pointer-events': 'none',
       })));
 
+      // where the centred name (and the % under it) sits, for the logo below to keep clear of
+      let lblTop = Infinity, lblHalf = 0;
+      const cx = t.x + w / 2;
       if (w > 4 && h > 7) {
-        const cx = t.x + w / 2;
         const free = h * (1 - share);                       // headroom above the bar
         const cy = t.y + (free > 26 ? free / 2 : h / 2);
         // 4.9 viewBox units/char is calibrated at mapScale 1; the label's own font-size is
@@ -1795,6 +1861,8 @@ function renderMap(items, asOf) {
         });
         name.textContent = d.label.length > chars ? d.label.slice(0, chars) : d.label;
         g.appendChild(name);
+        lblTop = (h > 28 ? cy - nudge : cy + 3 * nudge) - 7.5 * nudge;
+        lblHalf = Math.max(name.textContent.length, h > 28 && d.state !== 'flat' ? 7 : 0) * 4.9 * nudge / 2;
         // 'flat' also covers the case this exists to catch: an as-of range too short for a new
         // tick to have landed (the common "1D" case before the US session opens) resolves both
         // ends to the same stale close, and ret comes out exactly 0 — not because nothing moved,
@@ -1808,6 +1876,40 @@ function renderMap(items, asOf) {
           });
           sub.textContent = fmtPct(d.ret);
           g.appendChild(sub);
+        }
+      }
+
+      // the company's logo, top right, on a white badge so any logo reads on any tile colour.
+      // Constant physical size (*nudge, like the labels), a wordmark held to LOGO_MAX_W. Drawn only
+      // where it fits and stays clear of the centred name (above it, or right of it) and, on a
+      // sector's first tile, of the sector's name in the top-left corner.
+      const logo = LOGOS.get(seriesKey(d));
+      if (logo) {
+        // the visible part of the logo (see measureLogos), and its shape
+        const c = LOGO_CROP.get(seriesKey(d)) || { x0: 0, y0: 0, x1: 1, y1: 1 };
+        const aspect = logo.aspect * (c.x1 - c.x0) / (c.y1 - c.y0);
+        const lw0 = Math.min(LOGO_H * aspect, LOGO_MAX_W);
+        const lw = lw0 * nudge, lh = lw0 / aspect * nudge, pad = 1.5 * nudge, inset = 2.5 * nudge;
+        const bx = t.x + w - inset - lw - 2 * pad, by = t.y + inset, bh = lh + 2 * pad;
+        const fits = bx >= t.x + inset && by + bh <= t.y + h - inset;
+        const clearOfName = by + bh + nudge <= lblTop || bx >= cx + lblHalf + nudge;
+        const clearOfSector = i > 0 || bx >= t.x + (4 + 2.7 * sr.item.length) * nudge;
+        if (fits && clearOfName && clearOfSector) {
+          g.appendChild(addNode(nodes, d, el('rect', {
+            x: bx, y: by, width: lw + 2 * pad, height: lh + 2 * pad, rx: 1.5 * nudge,
+            class: 'maplogobg', 'pointer-events': 'none',
+          })));
+          // the whole logo, in units of its own height, seen through a viewport onto its visible part
+          const frame = el('svg', {
+            x: bx + pad, y: by + pad, width: lw, height: lh, 'pointer-events': 'none',
+            viewBox: `${c.x0 * logo.aspect} ${c.y0} ${(c.x1 - c.x0) * logo.aspect} ${c.y1 - c.y0}`,
+            preserveAspectRatio: 'xMidYMid meet',
+          });
+          frame.appendChild(el('image', {
+            href: logoUrl(seriesKey(d), logo), x: 0, y: 0, width: logo.aspect, height: 1,
+            preserveAspectRatio: 'none',
+          }));
+          g.appendChild(addNode(nodes, d, frame));
         }
       }
     });
@@ -3759,23 +3861,26 @@ const get = (path, required) => !path ? Promise.resolve('')
         .then(detail => Promise.reject(Object.assign(new Error(r.status), { detail: detail.trim() })))))
       .catch(err => { if (required) throw err; return ''; });
 
-Promise.all([get(CONFIG_PATH), get(INSTRUMENTS_PATH), get(PRICE_SOURCES_PATH), get(SECTOR_COLORS_PATH)])
+Promise.all([get(CONFIG_PATH), get(INSTRUMENTS_PATH), get(PRICE_SOURCES_PATH), get(SECTOR_COLORS_PATH),
+             get(LOGOS_PATH)])
   .then(([baseConfigText, ...rest]) => {
     resolvePortfolio(baseConfigText);
     renderPortfolioPicker();
     return get(PORTFOLIO_CONFIG_PATH()).then(portfolioText => [mergeConfig(baseConfigText, portfolioText), ...rest]);
   })
-  .then(([configText, instrumentsText, sourcesText, sectorColorsText]) => Promise.all([
+  .then(([configText, instrumentsText, sourcesText, sectorColorsText, logosText]) => Promise.all([
     configText, get(CSV_PATH(), true), get(TRADES_PATH()), instrumentsText, sourcesText,
     get(benchSeriesPath(configText, instrumentsText)), get(LATEST_PATH), get(CASH_PATH()), get(LIVE_PATH),
-    sectorColorsText,
+    sectorColorsText, logosText,
   ]))
-  // sector colours are a view concern (see SECTOR_COLOR_OVERRIDE) — applied here, not threaded
-  // through ingest()'s own argument list, which stays exactly the nine the model expects
+  // sector colours and logos are a view concern (see SECTOR_COLOR_OVERRIDE, LOGOS) — applied here,
+  // not threaded through ingest()'s own argument list, which stays exactly the nine the model expects
   .then(texts => {
+    loadLogos(texts.pop());
     loadSectorColors(texts.pop());
     load(...texts);
     refreshManualTools();
+    measureLogos();
   })
   .catch(err => {
     if (err && err.message === EMPTY_PORTFOLIO_MSG) { showEmptyPortfolio(); return; }

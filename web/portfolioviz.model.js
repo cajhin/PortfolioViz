@@ -72,6 +72,8 @@ const PRICE_SOURCES_PATH = 'api/price-sources';
 // absent from this table still gets the built-in golden-angle/hand-picked hue in portfolioviz.view.js.
 // Read there, not by ingest() below, since colour is a view concern, not model state.
 const SECTOR_COLORS_PATH = 'api/sector-colors';
+// which instruments have a logo (scripts/logos.py) — read by the view, like the sector colours
+const LOGOS_PATH = 'api/logos';
 // Prices are derived: reproducible from the registry's price sources by update_prices.py.
 // api/latest is the freshest close per instrument, and it is the price of record for every
 // position it covers — the Parqet export is a snapshot from whenever it was pulled, so its quotes

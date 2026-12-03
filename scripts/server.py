@@ -872,7 +872,15 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
             body = text.encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", ctype)
-            self.send_header("Cache-Control", "no-store")
+            if path == "/api/logo" and status == 200:
+                # the page asks with ?v=<updated>, so a changed logo is a new URL: cache for good.
+                # An SVG can carry script: opened on its own it must not run any, nor be sniffed
+                # as anything else — the page shows it only as an image, where none ever runs.
+                self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+                self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+                self.send_header("X-Content-Type-Options", "nosniff")
+            else:
+                self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

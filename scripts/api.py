@@ -11,6 +11,8 @@ check_portfolio.js reads the same routes without a server, through this same cod
     api/instruments                 the registry (was registry/instruments.csv)
     api/price-sources                                    (registry/price_sources.csv)
     api/sector-colors                                    (registry/sector_colors.csv)
+    api/logos                       which instruments have a logo: id, updated, aspect (width/height)
+    api/logo?id=ID                  one instrument's logo, as SVG (scripts/logos.py)
     api/prices?id=ID                one instrument's closes (gen_prices/<id>-<slug>.csv)
     api/latest                      the newest close per instrument (gen_prices/_latest.csv)
     api/live                        live prices fresher than any close (gen_prices/_live.csv)
@@ -21,7 +23,7 @@ check_portfolio.js reads the same routes without a server, through this same cod
 An unknown portfolio is a 404 on each of the four, its body (plain text) saying why — the page
 shows it in place of the data it could not load.
 """
-import csv, io, json, sys, urllib.parse
+import csv, io, json, re, sys, urllib.parse
 
 import db
 
@@ -32,6 +34,18 @@ def to_csv(fields, rows):
     w.writerow(fields)
     w.writerows([db.text(r.get(f)) for f in fields] for r in rows)
     return out.getvalue()
+
+
+def aspect(svg):
+    """An SVG's width over its height, from its viewBox, else its width and height; 1 if neither."""
+    head = svg[:svg.find(">", svg.find("<svg")) + 1]
+    m = re.search(r'viewBox\s*=\s*["\']\s*[-\d.e]+[\s,]+[-\d.e]+[\s,]+([\d.e]+)[\s,]+([\d.e]+)', head)
+    if not m:
+        m = re.search(r'\swidth\s*=\s*["\']([\d.]+)(?:px)?["\'].*?\sheight\s*=\s*["\']([\d.]+)(?:px)?["\']', head, re.S)
+    try:
+        return round(float(m.group(1)) / float(m.group(2)), 3) if m else 1
+    except (ValueError, ZeroDivisionError):
+        return 1
 
 
 def no_portfolio(pid):
@@ -59,6 +73,14 @@ def get(path):
         return 200, CSV, to_csv(db.SOURCE_FIELDS, db.sources().values())
     if route == "api/sector-colors":
         return 200, CSV, to_csv(db.SECTOR_COLOR_FIELDS, db.sector_colors())
+    if route == "api/logos":
+        have = db.logos()
+        return 200, CSV, to_csv(["id", "updated", "aspect"],
+                                [{"id": i, "updated": r["updated"], "aspect": aspect(db.logo(i))}
+                                 for i, r in have.items()])
+    if route == "api/logo":
+        svg = db.logo(q.get("id", ""))
+        return (200, "image/svg+xml", svg) if svg else (404, CSV, "")
     if route == "api/prices":
         rows = db.series(q.get("id", ""))
         return (200, CSV, to_csv(db.SERIES_FIELDS, rows)) if rows else (404, CSV, "")

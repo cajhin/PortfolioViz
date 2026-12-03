@@ -18,6 +18,7 @@ starts from. The DB itself is not in git: `backup` is how it is kept, by hand, o
 on other Linux hosts, or $PORTFOLIO_BACKUP_DIR).
 It copies through SQLite's backup API, so a copy taken while the server or a fetch is writing is
 still consistent — which copying the file is not. Users and their access are scripts/manage-users.py's.
+Logos (the logo table) are scripts/logos.py's.
 
 $PORTFOLIO_DB points everything at another database file (a test copy, say).
 """
@@ -70,7 +71,7 @@ def conn():
 # time a script opens it. Each step takes one version to the next, and holds back on what is not
 # there (a table a much older database never had is simply created, by schema.sql, afterwards).
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 
 def _columns(c, table):
@@ -218,8 +219,12 @@ def _to_15(c):
     """Creating a user on the page takes an invite: a new table, which schema.sql creates."""
 
 
+def _to_16(c):
+    """Company logos: a new registry table, which schema.sql creates."""
+
+
 MIGRATIONS = {2: _to_2, 3: _to_3, 4: _to_4, 5: _to_5, 6: _to_6, 7: _to_7, 8: _to_8, 9: _to_9, 10: _to_10,
-              11: _to_11, 12: _to_12, 13: _to_13, 14: _to_14, 15: _to_15}
+              11: _to_11, 12: _to_12, 13: _to_13, 14: _to_14, 15: _to_15, 16: _to_16}
 
 
 def migrate(c):
@@ -359,6 +364,28 @@ def delete(table, value):
     key, _ = REGISTRY[table]
     with tx() as c:
         return c.execute(f"DELETE FROM {table} WHERE {key} = ?", (value,)).rowcount
+
+
+def logos():
+    """Each instrument's logo row (without the SVG), by instrument id."""
+    return {r["id"]: r for r in rows("SELECT id, source, file, updated, length(svg) AS size FROM logo")}
+
+
+def logo(iid):
+    r = conn().execute("SELECT svg FROM logo WHERE id = ?", (iid,)).fetchone()
+    return r[0] if r else None
+
+
+def set_logo(iid, svg, source, file=""):
+    with tx() as c:
+        c.execute("INSERT INTO logo (id, svg, source, file, updated) VALUES (?, ?, ?, ?, ?) "
+                  "ON CONFLICT (id) DO UPDATE SET svg = excluded.svg, source = excluded.source, "
+                  "file = excluded.file, updated = excluded.updated", (iid, svg, source, file, _now()))
+
+
+def delete_logo(iid):
+    with tx() as c:
+        return c.execute("DELETE FROM logo WHERE id = ?", (iid,)).rowcount
 
 
 # ---------- prices ----------

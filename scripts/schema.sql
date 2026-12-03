@@ -50,6 +50,17 @@ CREATE TABLE IF NOT EXISTS sector_color (
   sat    TEXT NOT NULL DEFAULT ''
 );
 
+-- a company logo per instrument (scripts/logos.py): SVG text, shown by the page only as an image
+-- (never inlined, so a script in one never runs). source: 'wikidata' (fetched, file name in
+-- `file`) or 'manual' (set by hand, which a fetch never replaces).
+CREATE TABLE IF NOT EXISTS logo (
+  id      TEXT PRIMARY KEY REFERENCES instrument (id) ON DELETE CASCADE,
+  svg     TEXT NOT NULL,
+  source  TEXT NOT NULL CHECK (source IN ('wikidata', 'manual')),
+  file    TEXT NOT NULL DEFAULT '',
+  updated TEXT NOT NULL
+);
+
 -- ---------- prices: derived, reproducible from price_source ----------
 -- close in the portfolio currency, converted on write; close_raw the untouched quote
 CREATE TABLE IF NOT EXISTS price (
