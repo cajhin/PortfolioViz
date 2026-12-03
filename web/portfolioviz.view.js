@@ -609,7 +609,8 @@ function loadSectorColors(fileText) {
 // script in one never runs — under a URL that changes with it (?v=), so it is cached for good.
 let LOGOS = new Map();                    // instrument id -> { v, aspect }
 function loadLogos(text) {
-  LOGOS = new Map(parseCSV(text || '').map(r => [r.id, { v: r.updated, aspect: num(r.aspect) || 1 }]));
+  // no text when the route is missing (a server not restarted since logos came): no logos, no error
+  LOGOS = new Map(text ? parseCSV(text).map(r => [r.id, { v: r.updated, aspect: num(r.aspect) || 1 }]) : []);
 }
 const logoUrl = (id, l) => `api/logo?id=${encodeURIComponent(id)}&v=${encodeURIComponent(l.v)}`;
 // A logo for a table row: its visible part (LOGO_CROP) fitted into a square of the text's line
