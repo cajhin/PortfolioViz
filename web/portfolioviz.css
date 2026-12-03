@@ -322,8 +322,9 @@
   td.isin { color: var(--text-muted); font-size: 0.78rem; white-space: nowrap; }
   /* a company logo at the row's line height (logoHtml): the box clips the image to its visible part */
   td.logocell { padding-left: 4px; padding-right: 4px; line-height: 0; }
-  .rowlogo { display: inline-block; position: relative; overflow: hidden; vertical-align: middle; }
-  .rowlogo img { position: absolute; max-width: none; }
+  .rowlogo { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
+  .rowclip { position: relative; overflow: hidden; flex: none; }
+  .rowclip img { position: absolute; max-width: none; }
   td.dotcell { display: flex; align-items: center; }
   td.posname { cursor: pointer; }
   td.posname:hover { text-decoration: underline; }

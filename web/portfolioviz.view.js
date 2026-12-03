@@ -612,20 +612,21 @@ function loadLogos(text) {
   LOGOS = new Map(parseCSV(text || '').map(r => [r.id, { v: r.updated, aspect: num(r.aspect) || 1 }]));
 }
 const logoUrl = (id, l) => `api/logo?id=${encodeURIComponent(id)}&v=${encodeURIComponent(l.v)}`;
-// A logo for a table row: its visible part (LOGO_CROP) at the text's line height, a wide wordmark
-// held to LOGO_ROW_MAX_W and shrunk to fit — the image placed inside a clipping box, sizes in em.
-const LOGO_ROW_H = 1.2, LOGO_ROW_MAX_W = 3.6;
+// A logo for a table row: its visible part (LOGO_CROP) fitted into a square of the text's line
+// height, centred, like the map's badge — the image placed inside a clipping box, sizes in em.
+const LOGO_ROW_H = 1.2;
 function logoHtml(d) {
   const id = seriesKey(d), l = LOGOS.get(id);
   if (!l) return '';
   const c = LOGO_CROP.get(id) || { x0: 0, y0: 0, x1: 1, y1: 1 };
   const aspect = l.aspect * (c.x1 - c.x0) / (c.y1 - c.y0);
-  const w = Math.min(LOGO_ROW_H * aspect, LOGO_ROW_MAX_W), h = w / aspect;
+  const w = aspect >= 1 ? LOGO_ROW_H : LOGO_ROW_H * aspect, h = w / aspect;
   const fullH = h / (c.y1 - c.y0), fullW = fullH * l.aspect;
   const em = v => `${v.toFixed(3)}em`;
-  return `<span class="rowlogo" style="width:${em(w)};height:${em(h)}">` +
+  return `<span class="rowlogo" style="width:${em(LOGO_ROW_H)};height:${em(LOGO_ROW_H)}">` +
+    `<span class="rowclip" style="width:${em(w)};height:${em(h)}">` +
     `<img src="${logoUrl(id, l)}" alt="" loading="lazy" style="width:${em(fullW)};height:${em(fullH)};` +
-    `left:${em(-c.x0 * fullW)};top:${em(-c.y0 * fullH)}"></span>`;
+    `left:${em(-c.x0 * fullW)};top:${em(-c.y0 * fullH)}"></span></span>`;
 }
 // Many logos sit inside empty margins of their own canvas. Once, after load, each is drawn to a
 // canvas and its visible part measured — fractions of its width and height — so the map's badge
@@ -1684,7 +1685,7 @@ function sectorNetArea(sr, members) {
   if (sr.w <= 0 || sr.h <= 0) return 0;
   return layTiles(sr, members).reduce((t, x) => t + tileArea(x), 0);
 }
-const LOGO_H = 12, LOGO_MAX_W = 44;     // a map tile's logo badge, viewBox units at mapScale 1
+const LOGO_H = 12;                      // a map tile's square logo badge, viewBox units at mapScale 1
 const LOGO_MIN_SCALE = 0.4;             // how far a badge may shrink to fit before it is left out
 const layTiles = (inner, members) =>
   squarifyNet(members.map(d => ({ value: d.cur, item: d })), inner, tileToll);
@@ -1880,19 +1881,18 @@ function renderMap(items, asOf) {
       }
 
       // the company's logo, top right, on a white badge so any logo reads on any tile colour.
-      // Constant physical size (*nudge, like the labels), a wordmark held to LOGO_MAX_W. Drawn only
+      // Constant physical size (*nudge, like the labels), the badge square. Drawn only
       // where it fits and stays clear of the centred name (above it, or right of it) and, on a
       // sector's first tile, of the sector's name in the top-left corner.
       const logo = LOGOS.get(seriesKey(d));
       if (logo) {
         // the visible part of the logo (see measureLogos), and its shape
         const c = LOGO_CROP.get(seriesKey(d)) || { x0: 0, y0: 0, x1: 1, y1: 1 };
-        const aspect = logo.aspect * (c.x1 - c.x0) / (c.y1 - c.y0);
-        const lw0 = Math.min(LOGO_H * aspect, LOGO_MAX_W);
         const pad = 1.5 * nudge, inset = 2.5 * nudge;
-        // full size if it fits and stays clear, else shrunk in steps down to LOGO_MIN_SCALE
+        // a square badge, LOGO_H high inside its padding; the logo fitted into it, centred.
+        // Full size if it fits and stays clear, else shrunk in steps down to LOGO_MIN_SCALE
         const place = k => {
-          const lw = k * lw0 * nudge, lh = k * lw0 / aspect * nudge;
+          const lw = k * LOGO_H * nudge, lh = lw;
           const bx = t.x + w - inset - lw - 2 * pad, by = t.y + inset, bh = lh + 2 * pad;
           const fits = bx >= t.x + inset && by + bh <= t.y + h - inset;
           const clearOfName = by + bh + nudge <= lblTop || bx >= cx + lblHalf + nudge;
