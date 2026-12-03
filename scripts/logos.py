@@ -5,6 +5,8 @@
     python3 scripts/logos.py set <id> <file | data:URL | ->   # one by hand; a fetch never replaces it
     python3 scripts/logos.py delete <id>             # take one out (then `fetch` may find it again)
     python3 scripts/logos.py list                    # every instrument and its logo, if any (JSON)
+    python3 scripts/logos.py export > logos.json     # every logo, SVG and all (JSON)
+    python3 scripts/logos.py import < logos.json     # write an export's logos into this database
 
 `fetch` looks at instruments without a logo only (all of them, or the ids given). It asks
 Wikidata's API (not its query service, which rate-limits hard) for the company carrying each ISIN
@@ -21,6 +23,11 @@ background), as is anything that is not SVG, or over MAX_BYTES.
 <symbol>, then an <svg><use href="#…"/></svg> — is unwrapped into one plain <svg> with the
 symbol's viewBox and shapes, a leading comment (source, licence) kept. Whatever comes in must then
 parse as an <svg>.
+
+`export` and `import` move logos between databases without fetching anything again, e.g. dev to prod:
+    python3 scripts/logos.py export | ssh cube 'cd <prod folder> && python3 scripts/logos.py import'
+Each logo keeps its source (a hand-set one stays one, so a fetch never replaces it) and replaces
+whatever logo the instrument had; one for an instrument this registry lacks is skipped and listed.
 
 The page must show a logo only as an image (<img src="data:image/svg+xml,…">), never inline it: an
 SVG can carry script, which an image never runs.
@@ -225,6 +232,30 @@ def main():
     elif args[:1] == ["delete"] and len(args) == 2:
         if not db.delete_logo(args[1]):
             sys.exit(f"{args[1]} has no logo")
+    elif args == ["export"]:
+        have = db.logos()
+        print(json.dumps([{"id": i, "source": r["source"], "file": r["file"], "svg": db.logo(i)}
+                          for i, r in have.items()], indent=1, ensure_ascii=False))
+    elif args == ["import"]:
+        try:
+            rows = json.load(sys.stdin)
+        except ValueError as err:
+            sys.exit(f"not a logos export: {err}")
+        out = {"imported": [], "skipped": [], "failed": []}
+        for r in rows:
+            if r.get("id") not in known:
+                out["skipped"].append(r.get("id"))
+                continue
+            try:
+                svg = check_svg(r["svg"])
+                if r.get("source") not in ("wikidata", "manual"):
+                    raise ValueError(f"unknown source {r.get('source')!r}")
+            except (KeyError, ValueError) as err:
+                out["failed"].append({"id": r["id"], "error": str(err)})
+                continue
+            db.set_logo(r["id"], svg, r["source"], r.get("file") or "")
+            out["imported"].append(r["id"])
+        print(json.dumps(out, indent=1, ensure_ascii=False))
     elif args == ["list"]:
         have = db.logos()
         print(json.dumps([{"id": r["id"], "display": r["display"] or r["name"], **(
