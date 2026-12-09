@@ -374,7 +374,7 @@
   .mc-value { stroke: var(--series-1); stroke-width: 2; }
   .mc-cost { stroke: var(--series-3); stroke-width: 1.6; }
   .mc-bench { stroke: var(--flat); stroke-width: 1.6; }
-  .mc-pos { stroke: var(--series-4); stroke-width: 1; }
+  .mc-gain { stroke: var(--series-4); stroke-width: 1.25; }
   .mc-grid { stroke: var(--border); stroke-width: 1; }
   .mc-grid.zero { stroke: var(--text-muted); }
   .mc-cursor { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; }
@@ -385,7 +385,7 @@
   .mcitem i.mc-value { border-color: var(--series-1); }
   .mcitem i.mc-cost { border-color: var(--series-3); }
   .mcitem i.mc-bench { border-color: var(--flat); }
-  .mcitem i.mc-pos { border-color: var(--series-4); border-top-width: 1px; }
+  .mcitem i.mc-gain { border-color: var(--series-4); border-top-width: 1px; }
   .tip .sparkmark.buy { fill: var(--realized); }
   .tip .sparkmark.sell { fill: var(--loss); }
   .tip .sparkmark.both { fill: var(--text-secondary); }

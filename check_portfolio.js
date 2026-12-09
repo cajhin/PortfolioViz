@@ -52,7 +52,7 @@ const src = SCRIPTS.map(f => fs.readFileSync(path.join(WEB, f), 'utf8')).join('\
   items: () => ITEMS, closed: () => CLOSED, depots: () => DEPOTS, cash: () => CASH,
   totals, computeAsOf, computeAsOfRealized, openDetail, detail: () => DETAIL,
   renderPie, renderMap, renderClosed, renderMeta, renderTrades, renderWatch, renderHeaderTotals,
-  moneySeries, renderMoneyChart, positionValues,
+  moneySeries, renderMoneyChart,
   setMode: m => { MODE = m; applyMode(ITEMS); applyMode(CLOSED); },
   setShowMoney: v => { SHOW_MONEY = v; TRADES_DRAWN_FOR = null; WATCH_DRAWN_FOR = null; },
   // the range pick lives in three globals at once — the two dates and the view they only apply

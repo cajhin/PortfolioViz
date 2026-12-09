@@ -3339,16 +3339,16 @@ document.getElementById('detail').addEventListener('click', e => {
 /* ---------- views + controls ---------- */
 let SHOW_TOKEN = 0;
 /* ---------- the Chart tab ----------
-   Three lines over the range picked, in euros on one axis: the money put in (net, a step line),
-   what the portfolio was worth, and — grey — the same money in the benchmark. The figures are
-   moneySeries' (model); this only draws them and answers the hover with that day's three. */
+   Four lines over the range picked, in euros on one axis: the money put in (net, a step line),
+   what the portfolio was worth, — grey — the same money in the benchmark, and the gain (value less
+   money put in, a loss drawn as 0). The figures are moneySeries' (model); this only draws them and
+   answers the hover with that day's. */
 const MONEY = { w: 900, h: 520, l: 78, r: 14, t: 12, b: 28 };
-// the one position drawn as a thin line of its own value — fixed until it can be picked
-let CHART_POSITION = 'US78392B1070';
 const MONEY_LINES = [
   { key: 'cost', label: 'Money put in', cls: 'mc-cost' },
   { key: 'value', label: 'Portfolio value', cls: 'mc-value' },
   { key: 'bench', label: () => `Same money in ${BENCH_LABEL}`, cls: 'mc-bench' },
+  { key: 'gain', label: 'Gain (a loss as 0)', cls: 'mc-gain' },
 ];
 
 // about `count` round steps across [lo, hi]: 1, 2 or 5 times a power of ten
@@ -3378,17 +3378,14 @@ function dateTicks(from, to) {
   return { ticks: [], months: 12 };
 }
 
-function renderMoneyChart({ rows, benchEmptied, failed = [], position = null }) {
+function renderMoneyChart({ rows, benchEmptied, failed = [] }) {
   const svg = document.getElementById('moneySvg');
   const tip = document.getElementById('moneyTip');
   const note = document.getElementById('moneyNote');
   const label = l => typeof l.label === 'function' ? l.label() : l.label;
-  const posVals = position ? position.values : [];
-  rows.forEach((row, i) => { row.pos = posVals[i]; });
-  const showPos = posVals.some(Number.isFinite);
+  rows.forEach(row => { row.gain = Math.max(0, row.value - row.cost); });
   document.getElementById('moneyLegend').innerHTML = MONEY_LINES.map(l =>
-    `<span class="mcitem"><i class="${l.cls}"></i>${label(l)}</span>`).join('') +
-    (showPos ? `<span class="mcitem"><i class="mc-pos"></i>${position.label}</span>` : '');
+    `<span class="mcitem"><i class="${l.cls}"></i>${label(l)}</span>`).join('');
   const notes = [
     failed.length ? `Prices could not be loaded for ${failed.join(', ')} — left out of the value; switch tabs or reload to try again.` : '',
     benchEmptied ? `A sale took out more than the ${BENCH_LABEL} position was worth then; it stays at zero from there.` : '',
@@ -3403,7 +3400,7 @@ function renderMoneyChart({ rows, benchEmptied, failed = [], position = null }) 
 
   const { w, h, l, r, t, b } = MONEY;
   const t0 = Date.parse(rows[0].date), t1 = Date.parse(rows[rows.length - 1].date);
-  const vals = rows.flatMap(x => [x.cost, x.value, x.bench, x.pos]).filter(Number.isFinite);
+  const vals = rows.flatMap(x => [x.cost, x.value, x.bench, x.gain]).filter(Number.isFinite);
   let lo = Math.min(0, ...vals), hi = Math.max(...vals);
   if (hi === lo) hi = lo + 1;
   const yt = niceTicks(lo, hi);
@@ -3435,7 +3432,7 @@ function renderMoneyChart({ rows, benchEmptied, failed = [], position = null }) 
     `<path class="mc-bench" d="${line('bench')}"/>` +
     `<path class="mc-cost" d="${line('cost', true)}"/>` +
     `<path class="mc-value" d="${line('value')}"/>` +
-    (showPos ? `<path class="mc-pos" d="${line('pos')}"/>` : '') +
+    `<path class="mc-gain" d="${line('gain')}"/>` +
     `<line class="mc-cursor" id="moneyCursor" y1="${t}" y2="${h - b}" visibility="hidden"/>`;
 
   // hover: the nearest day's three figures, and a vertical line on it
@@ -3456,11 +3453,12 @@ function renderMoneyChart({ rows, benchEmptied, failed = [], position = null }) 
       tipRow('Portfolio value', fmtMoney2(row.value)) +
       tipRow('Money put in', fmtMoney2(row.cost)) +
       tipRow('Gain', fmtMoney2(gain), posNeg(gain)) +
+      // relative to the money put in, as the gain itself is
+      (row.cost > 0 ? tipRow('Gain %', fmtPct(gain / row.cost * 100), posNeg(gain)) : '') +
       (Number.isFinite(row.bench)
         ? tipRow(`Same money in ${BENCH_LABEL}`, fmtMoney2(row.bench)) +
           tipRow(`vs. ${BENCH_LABEL}`, fmtMoney2(row.value - row.bench), posNeg(row.value - row.bench))
-        : '') +
-      (Number.isFinite(row.pos) ? tipRow(position.label, fmtMoney2(row.pos)) : '');
+        : '');
     tip.classList.add('on');
     placeTip(tip, wrapEl, e);
   };
@@ -3517,10 +3515,6 @@ async function show(view) {
     } else if (view === 'chart') {
       const to = AS_OF || TODAY;
       const data = await moneySeries(AS_FROM, to, AS_OF ? null : ITEMS.reduce((t, d) => t + d.cur, 0));
-      const pos = [...ITEMS, ...CLOSED].find(d => d.identifier === CHART_POSITION);
-      data.position = pos
-        ? { label: pos.label || pos.name, values: await positionValues(pos, data.rows.map(r => r.date)) }
-        : null;
       if (renderToken !== SHOW_TOKEN) return;
       renderMoneyChart(data);
     } else if (view === 'positions') {

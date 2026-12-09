@@ -924,20 +924,6 @@ async function moneySeries(fromStr, toStr, liveValue = null) {
   return { rows, benchEmptied: emptied, failed: whole.failed };
 }
 
-// One position's value on each of `dates` — shares held that day (split-adjusted lots) times
-// that day's close, anchored like every other reader of its series; NaN while it isn't held, so a
-// line drawn from it has a gap there rather than a run along zero. The Chart tab's thin line.
-async function positionValues(d, dates) {
-  const series = await loadSeries(seriesKey(d));
-  if (!series) return dates.map(() => NaN);
-  const deals = splitAdjustedDeals(d), factor = anchorFactor(d, series);
-  return dates.map(date => {
-    const shares = lotShares(survivingLots(deals, { until: date }));
-    const px = seriesCloseAt(series.rows, date);
-    return shares > 1e-9 && px != null ? shares * px * factor : NaN;
-  });
-}
-
 // The realised side of the same as-of pick: every sell (and its dividends/taxes) booked on or
 // before dateStr — or, on a range pick, strictly inside the range — split into "open" (some shares
 // still held on the end date) and "closed" (fully sold by then) so renderClosed can draw the same
