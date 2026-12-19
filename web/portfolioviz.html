@@ -142,8 +142,10 @@
           <span id="showEuroSlot"></span>
           <!-- Fixed text, unlike the tiles and tooltips that name the benchmark from the
                benchmarkLabel setting: this is a compact switch, and it matches the short "vs. World" the
-               map and bar tooltips already use for the same comparison. -->
-          <label class="modeswitch"><input type="checkbox" id="relMode"><span id="relModeLabel">vs. World</span></label>
+               map and bar tooltips already use for the same comparison. "All" folds each open
+               position's earlier sales into its gain (the model's addRealised). -->
+          <label class="modeswitch" title="Show performance relative to MSCI World"><input type="checkbox" id="relMode"><span id="relModeLabel">World</span></label>
+          <label class="modeswitch" title="Count every trade of a position: what its earlier sales realised is added to what is held now"><input type="checkbox" id="allMode"><span>All</span></label>
           <div class="seg" role="group" aria-label="Chart type">
             <button type="button" id="btnMap" class="on" aria-pressed="true">Map</button>
             <button type="button" id="btnPie" aria-pressed="false">Pie</button>

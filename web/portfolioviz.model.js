@@ -93,8 +93,8 @@ const LIVE_PATH = 'api/live';
 
    ITEMS / CLOSED are the open and sold positions — the objects every renderer consumes.
    TRADES is the raw activity log, and the three Maps are lookup tables read straight off their
-   CSVs. MODE / VIEW / AS_OF are what the three controls in the chart bar currently say; the
-   view syncs MODE from the checkbox at startup, since a browser restores a checkbox's ticked
+   CSVs. MODE / ALL_TRADES / VIEW / AS_OF are what the controls in the chart bar currently say;
+   the view syncs MODE and ALL_TRADES from their checkboxes at startup, since a browser restores a checkbox's ticked
    state across a reload on its own and this script would otherwise disagree with the screen.
    AS_FROM is the other end of the same pick: with it set the map answers "what happened between
    these two dates" rather than "what has happened up to this date", and every basis figure is
@@ -114,6 +114,7 @@ let ITEMS = [], CLOSED = [], UNPRICED = [], TRADES = [], CALC_TRADES = [], NAMES
     SOURCES = new Map(),          // instrument id → its price source row, for the Source column
     BENCH = [], CCY = 'EUR',
     MODE = 'abs',                                      // 'abs' | 'rel' (vs. the benchmark)
+    ALL_TRADES = false,                                // the "All" switch — see addRealised
     // any of the view switcher's own views; the Transactions tab reloads onto itself this way
     VIEW = ['pie', 'chart', 'positions', 'trades', 'watch', 'config']
       .find(v => v === new URLSearchParams(location.search).get('view')) || 'map',
@@ -1360,7 +1361,27 @@ function applyMode(items) {
     d.gain = d.cur + (d.divHeld || 0) - d.pur;      // income the shares paid out counts as return
     d.ret = d.pur > 0 ? d.gain / d.pur * 100 : 0;
     d.state = (!(d.pur > 0) || Math.abs(d.gain) < 0.005) ? 'flat' : (d.gain > 0 ? 'gain' : 'loss');
+    // a closed position has nothing held to add its sales to — the realised bar shows it as is
+    if (!d.sold && d.sellCount) addRealised(d, MODE === 'rel'
+      ? (Number.isFinite(d.alpha) ? d.alpha : 0)
+      : d.relPre + (d.divSold || 0), Math.max(0, (d.invested || 0) - d.purAbs));
   });
+}
+
+// The "All" switch (ALL_TRADES): an open position's gain counts every trade it has had, not just
+// the shares still held — bought, sold at +100, bought again and now at -30 reads +70. What its
+// earlier sales realised (pre-tax; in vs.-World mode, what they beat the index by) is added to
+// the gain, and the return is over the cost of every share ever bought: what is held (`pur`) plus
+// what the sold shares cost (`costSold`). `pur`, `cur` and every total stay as they are — the
+// headline tiles already show the realised figure on its own. Writes `d` in place; hand it a copy
+// of anything cached.
+function addRealised(d, realised, costSold) {
+  if (!ALL_TRADES || !Number.isFinite(realised)) return d;
+  d.gain += realised;
+  const base = d.pur + (costSold > 0 ? costSold : 0);
+  d.ret = base > 0 ? d.gain / base * 100 : 0;
+  d.state = (!(base > 0) || Math.abs(d.gain) < 0.005) ? 'flat' : (d.gain > 0 ? 'gain' : 'loss');
+  return d;
 }
 const barValue = d => (d.isTax || d.isDiv) ? d.relPre
   : (MODE === 'rel' ? (Number.isFinite(d.alpha) ? d.alpha : 0) : d.relPre);

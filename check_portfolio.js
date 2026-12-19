@@ -53,7 +53,8 @@ const src = SCRIPTS.map(f => fs.readFileSync(path.join(WEB, f), 'utf8')).join('\
   totals, computeAsOf, computeAsOfRealized, openDetail, detail: () => DETAIL,
   renderPie, renderMap, renderClosed, renderMeta, renderTrades, renderWatch, renderHeaderTotals,
   moneySeries, renderMoneyChart,
-  setMode: m => { MODE = m; applyMode(ITEMS); applyMode(CLOSED); },
+  setMode: (m, all = false) => { MODE = m; ALL_TRADES = all; applyMode(ITEMS); applyMode(CLOSED); },
+  withRealised,
   setShowMoney: v => { SHOW_MONEY = v; TRADES_DRAWN_FOR = null; WATCH_DRAWN_FOR = null; },
   // the range pick lives in three globals at once — the two dates and the view they only apply
   // to — so it is set and cleared as one thing rather than three
@@ -280,6 +281,22 @@ function hoverAll(nodes, rows, tag, out) {
         tips,
       };
       h.setRange(null, null);
+    }
+
+    // the "All" switch: each open position's gain with its earlier sales counted in — live, and
+    // over the first range, where the sales come from computeAsOfRealized
+    {
+      h.setMode(mode, true);
+      const tips = {};
+      hoverAll(h.renderMap(h.items(), null), h.items(), 'map', tips);
+      const [from, day] = RANGES[0];
+      h.setRange(from, day);
+      const s = await h.computeAsOf(day, from), q = await h.computeAsOfRealized(day, from);
+      const ranged = h.withRealised(s.items, q);
+      hoverAll(h.renderMap(ranged, { ...s, date: day }), ranged, 'range map', tips);
+      h.setRange(null, null);
+      out[`${mode}/all`] = { items: h.items().map(snap), range: ranged.map(x => [x.label, r(x.gain), r(x.ret)]), tips };
+      h.setMode(mode);
     }
 
     // the Chart tab: money put in, value, and the same money in the benchmark — whole history and

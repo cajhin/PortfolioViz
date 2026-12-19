@@ -509,6 +509,16 @@ function warmSeries(d) {
   loadSeries(seriesKey(d));
 }
 
+// what a position tooltip's gain row is: the range's change, the lead over the index, or the gain
+// on what is held — and with the "All" switch on, a position that has sold before counts those
+// sales in too (see addRealised), which the label has to say
+function gainRowLabel(d) {
+  const base = VIEW === 'map' && rangeFrom() ? 'Change' : MODE === 'rel' ? 'Ahead by'
+    : rangeFrom() ? 'Over the range' : 'Unrealised';
+  if (!(ALL_TRADES && d.sellCount)) return base;
+  return base === 'Unrealised' ? 'All trades' : `${base} (all trades)`;
+}
+
 function attachTip(items, nodes) {
   const svg = document.getElementById('pie');
   const tip = document.getElementById('tip');
@@ -532,8 +542,7 @@ function attachTip(items, nodes) {
         tipRow(purLabel(true), fmtMoney2(d.pur)) +
         tipRow(posCurLabel(d), fmtMoney2(d.cur)) +
         (d.state === 'flat' ? '' :
-          tipRow(VIEW === 'map' && rangeFrom() ? 'Change' : MODE === 'rel' ? 'Ahead by' : rangeFrom() ? 'Over the range' : 'Unrealised',
-                 `${fmtMoney2(d.gain)} (${fmtPct(d.ret)})`, posNeg(d.gain))) +
+          tipRow(gainRowLabel(d), `${fmtMoney2(d.gain)} (${fmtPct(d.ret)})`, posNeg(d.gain))) +
         // each block's annualised figure extrapolates that block's change, so it closes it
         (rangeFrom() ? tipIrrRow(d, 'Annualised (CAGR)') + `<div class="sep">Total</div>` : '') +
         priceRows(d) +
@@ -1302,7 +1311,8 @@ function renderHeaderTotals(items, closed = [], opts = {}) {
   const asOf = ITEMS.reduce((t, d) => d.lastPriceDate > t ? d.lastPriceDate : t, '');
   const toggle = document.createElement('label');
   toggle.className = 'modeswitch';
-  toggle.innerHTML = `<input type="checkbox" id="showMoney"${SHOW_MONEY ? ' checked' : ''}><span>Show €</span>`;
+  toggle.title = `Show ${ccySymbol()} amounts vs. % only`;
+  toggle.innerHTML = `<input type="checkbox" id="showMoney"${SHOW_MONEY ? ' checked' : ''}><span>${ccySymbol()}</span>`;
   toggle.querySelector('input').addEventListener('change', e => {
     SHOW_MONEY = e.target.checked;
     redrawEverything();
@@ -3538,25 +3548,17 @@ async function show(view) {
         // real.open, not real.closed: the live pie only ever draws ITEMS (still-held positions),
         // so the reconstruction matches it by only merging realised figures onto positions
         // computeAsOf itself still counts as held on `to`.
-        const realByKey = new Map(real.open.map(r => [r.identifier, r]));
-        const items = snap.items.map(d => {
-          const r = realByKey.get(d.identifier);
-          // `rel` is post-tax, matching what live ITEMS carry (see build()'s `d.relPre = d.rel +
-          // d.taxSell`) — the pie's own wedge geometry is keyed off `rel`, not `relPre`.
-          return r
-            ? { ...d, rel: r.relPre - r.taxSell, relPre: r.relPre, soldShares: r.soldShares,
-                lastSell: r.lastSell, sellCount: r.sellCount, sellPrice: r.sellPrice, split: r.split }
-            : { ...d, rel: 0, relPre: 0, soldShares: 0, lastSell: '', sellCount: 0, sellPrice: NaN, split: 1 };
-        });
-        renderPie(items, { ...snap, date: to });
+        renderPie(withRealised(snap.items, real), { ...snap, date: to });
       } else {
         renderPie(ITEMS);
       }
     } else if (AS_OF || AS_FROM) {
       const to = AS_OF || TODAY;
-      const snap = await computeAsOf(to, AS_FROM);
+      // the "All" switch needs the range's sales too; without it the map never reads them
+      const [snap, real] = await Promise.all([computeAsOf(to, AS_FROM),
+        ALL_TRADES ? computeAsOfRealized(to, AS_FROM) : null]);
       if (renderToken !== SHOW_TOKEN) return;           // a newer date/view was picked meanwhile
-      renderMap(snap.items, { ...snap, date: to });
+      renderMap(real ? withRealised(snap.items, real) : snap.items, { ...snap, date: to });
     } else {
       renderMap(ITEMS);
     }
@@ -3569,8 +3571,31 @@ async function show(view) {
   }
 }
 
+// A reconstruction's held positions with the same range's sales merged in (computeAsOfRealized's
+// `open` — only positions still held on its end date, as the live map and pie only draw ITEMS),
+// carrying what the live ITEMS carry for the tooltips' sale rows; and with the "All" switch on,
+// those sales folded into each gain as well (see addRealised). Copies — computeAsOf's items are
+// cached, and must not take a gain that belongs to one setting of the switch.
+function withRealised(items, real) {
+  const realByKey = new Map(real.open.map(r => [r.identifier, r]));
+  return items.map(d => {
+    const r = realByKey.get(d.identifier);
+    if (!r) return { ...d, rel: 0, relPre: 0, soldShares: 0, lastSell: '', sellCount: 0, sellPrice: NaN, split: 1 };
+    // `rel` is post-tax, matching what live ITEMS carry (see build()'s `d.relPre = d.rel +
+    // d.taxSell`) — the pie's own wedge geometry is keyed off `rel`, not `relPre`.
+    return addRealised({ ...d, rel: r.relPre - r.taxSell, relPre: r.relPre, soldShares: r.soldShares,
+        lastSell: r.lastSell, sellCount: r.sellCount, sellPrice: r.sellPrice, split: r.split },
+      MODE === 'rel' ? (Number.isFinite(r.alpha) ? r.alpha : 0) : r.relPre, r.invested);
+  });
+}
+
 document.getElementById('relMode').addEventListener('change', e => {
   MODE = e.target.checked ? 'rel' : 'abs';
+  applyMode(ITEMS); applyMode(CLOSED);
+  redrawEverything();
+});
+document.getElementById('allMode').addEventListener('change', e => {
+  ALL_TRADES = e.target.checked;
   applyMode(ITEMS); applyMode(CLOSED);
   redrawEverything();
 });
@@ -3849,6 +3874,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if
 // script re-running — read it back before anything renders, so MODE starts in sync with what the
 // page actually shows rather than at the model's 'abs' default under an already-ticked box.
 MODE = document.getElementById('relMode').checked ? 'rel' : 'abs';
+ALL_TRADES = document.getElementById('allMode').checked;
 restoreRangeState();
 loadLabelOverrides();
 // ?view= opens that view once (the model has already read it into VIEW) — the Transactions tab
